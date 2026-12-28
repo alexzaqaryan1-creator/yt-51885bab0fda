@@ -1,0 +1,10 @@
+{
+  "name": "yerevan-transit-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Yerevan transit simulator, step 1: real-world city scene",
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}

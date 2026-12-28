@@ -641,7 +641,7 @@ export function createSession(world, options = {}) {
     rearDoor = Math.max(rearDoor, d.z);
   }
   const skipLine = ZONE_HALF + ZONE_TOLERANCE + 1 + rearDoor;
-  const frontOffset = busLength * 0.5 - 0.35;
+  const frontOffset = busLength * 0.5 - bodyShift;
 
   const stops = route.stops
     .filter((stop) => Number.isFinite(stop.s))
