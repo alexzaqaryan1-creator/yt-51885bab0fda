@@ -167,7 +167,7 @@ export function buildTreeGeometry() {
 }
 
 export function buildFarTreeGeometry() {
-  const parts = [trunk(4), hull(1, 1, false, 5)];
+  const parts = [trunk(3), hull(0, 1.04, false, 5)];
   const merged = mergeGeometries(parts);
   parts.forEach((part) => part.dispose());
   merged.computeBoundingSphere();

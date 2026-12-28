@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadIndex, roadStyle, ROAD_MASK } from '../roads.js';
 import { cleanRing, pointInPolygon } from '../polygon.js';
 import { createRng } from '../rng.js';
-import { bakeHumanVat, createCrowdMeshes, CLIP_BOARD, VAT_FPS } from './vat.js';
+import { createHumanInstances } from './vat.js';
+import { CLIP } from './humans.js';
 import { buildSidewalkGraph, createPedestrians, clearanceAt } from './pedestrians.js';
 
 const SHELTER_POLE = { x: 2.518, z: -0.77 };
@@ -28,6 +29,15 @@ const ROUTED_SPAWN_RANGE = 150;
 const QUALITY_SHADOWS = { low: false, medium: true, high: true };
 const BUILDING_REACH = 40;
 const BUILDING_CELL = 32;
+const BENCH_SEATS = [-1.05, -0.35, 0.35, 1.05];
+const BENCH_Z = 0.5;
+const BENCH_APPROACH = 0.46;
+const BENCH_CHANCE = 0.6;
+const STAND_SHIFT = 0.42;
+const BUS_WATCH_RANGE = 90;
+const ASK_RANGE = 30;
+const HANDOFF_MAX = 32;
+const EXIT_WAIT = 9;
 
 function routeList(routes) {
   if (Array.isArray(routes)) {
@@ -386,27 +396,26 @@ export function createCrowd(world, net) {
   const routes = routeList(world.routes);
   const rng = typeof world.rng === 'function' ? world.rng(0xb05) : createRng(0xb05);
   const notes = [];
-  let bake;
-  try {
-    bake = bakeHumanVat(world.assets && world.assets.human ? world.assets.human : null);
-  } catch (error) {
-    notes.push(`human bake failed (${error && error.message}); using procedural figure`);
-    bake = bakeHumanVat(null);
-  }
-  if (bake.stats.fallback) {
-    notes.push('human.glb missing: procedural capsule figure');
+  const humans = world.humans || null;
+  if (!humans) {
+    notes.push('people assets missing: crowd simulated without meshes');
   }
   const graph = buildSidewalkGraph(world, net);
-  const sim = createPedestrians(world, graph, net, { quality });
-  const crowdMeshes = createCrowdMeshes(bake, sim.capacity, { castShadow: QUALITY_SHADOWS[quality] !== false, atmosphere: world.atmosphere });
-  sim.attachMeshes(crowdMeshes);
+  const sim = createPedestrians(world, graph, net, { quality, humans });
+  const crowdMeshes = humans ? createHumanInstances(humans, { capacity: sim.capacity, castShadow: QUALITY_SHADOWS[quality] !== false, farShadows: true, atmosphere: world.atmosphere, name: 'crowd' }) : null;
+  if (crowdMeshes) {
+    sim.attachMeshes(crowdMeshes);
+  }
+  const handoff = { boarded: [], exits: [], cabin: false };
   const shelters = buildShelterMeshes(world, SHELTER_VISIBLE);
   if (shelters.fallback) {
     notes.push('shelter.glb missing: procedural shelter');
   }
   const root = new THREE.Group();
   root.name = 'crowd-root';
-  root.add(crowdMeshes.group);
+  if (crowdMeshes) {
+    root.add(crowdMeshes.group);
+  }
   root.add(shelters.group);
   if (world.scene) {
     world.scene.add(root);
@@ -601,7 +610,15 @@ export function createCrowd(world, net) {
     }
     for (let lx = -1.7; lx <= 1.7; lx += 0.68) {
       add(lx, -0.55, 1);
-      add(lx, 0.25, 1.5);
+    }
+    const seatHeading = Math.atan2(-pose.rx, pose.rz);
+    for (const lx of BENCH_SEATS) {
+      const origin = localToWorld(pose, lx, BENCH_Z, { x: 0, z: 0 });
+      const approach = localToWorld(pose, lx, BENCH_Z - BENCH_APPROACH, { x: 0, z: 0 });
+      if (onCarriageway(approach.x, approach.z)) {
+        continue;
+      }
+      spots.push({ x: approach.x, z: approach.z, lx, lz: BENCH_Z - BENCH_APPROACH, priority: 0.4 + rng() * 1.2, occupant: -1, heading: seatHeading, inside: true, seat: true, sx: origin.x, sz: origin.z });
     }
     for (const side of [-1, 1]) {
       for (let k = 0; k < 3; k++) {
@@ -646,7 +663,32 @@ export function createCrowd(world, net) {
     stopList.push(rec);
   }
 
+  function freeSeat(rec) {
+    let count = 0;
+    let pick = null;
+    for (let k = 0; k < rec.spots.length; k++) {
+      const spot = rec.spots[k];
+      if (!spot.seat) {
+        continue;
+      }
+      if (spot.occupant >= 0 && !sim.isAlive(spot.occupant)) {
+        spot.occupant = -1;
+      }
+      if (spot.occupant < 0) {
+        count++;
+        if (rng() * count < 1) {
+          pick = spot;
+        }
+      }
+    }
+    return pick;
+  }
+
   function freeSpot(rec) {
+    const seat = rng() < BENCH_CHANCE ? freeSeat(rec) : null;
+    if (seat) {
+      return seat;
+    }
     let fallback = null;
     for (let k = 0; k < rec.spots.length; k++) {
       const spot = rec.spots[k];
@@ -654,6 +696,9 @@ export function createCrowd(world, net) {
         spot.occupant = -1;
       }
       if (spot.occupant < 0) {
+        if (spot.seat) {
+          continue;
+        }
         if (!fallback) {
           fallback = spot;
         }
@@ -709,6 +754,30 @@ export function createCrowd(world, net) {
     return { start: -1, goal };
   }
 
+  function distinctAvatar(rec, id) {
+    if (!humans) {
+      return;
+    }
+    let a = sim.avatarOf(id);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let clash = false;
+      for (let k = 0; k < rec.waiting.length; k++) {
+        const other = rec.waiting[k];
+        if (other !== id && sim.isAlive(other) && sim.avatarOf(other) === a) {
+          clash = true;
+          break;
+        }
+      }
+      if (!clash) {
+        break;
+      }
+      a = humans.pick(rng);
+    }
+    if (a !== sim.avatarOf(id)) {
+      sim.setAvatar(id, a);
+    }
+  }
+
   function spawnWaiting(stop, n) {
     const rec = stopRecord(stop);
     if (!rec || !(n > 0)) {
@@ -728,15 +797,22 @@ export function createCrowd(world, net) {
           id = sim.spawnRouted(plan.start, plan.goal, spot.x, spot.z, spot.heading);
         }
       }
+      let placed = false;
       if (id < 0) {
         id = sim.spawnScripted(spot.x, spot.z, spot.heading, y);
+        placed = true;
       }
       if (id < 0) {
         break;
       }
+      distinctAvatar(rec, id);
       spot.occupant = id;
       rec.waiting.push(id);
-      agents.set(id, { stop: rec, spot, state: 'waiting', door: -1, until: 0, jitter: (rng() - 0.5) * 0.5, via: false });
+      const info = { stop: rec, spot, state: 'waiting', door: -1, until: 0, jitter: (rng() - 0.5) * 0.5, via: false, seated: false, rising: false, riseUntil: 0, asker: false, facing: false };
+      agents.set(id, info);
+      if (placed && spot.seat) {
+        sitDown(id, info, true);
+      }
       made++;
     }
     return made;
@@ -754,6 +830,40 @@ export function createCrowd(world, net) {
       }
     }
     rec.waiting.length = w;
+  }
+
+  function sitDown(id, info, instant) {
+    const spot = info.spot;
+    if (!spot || !spot.seat) {
+      return;
+    }
+    sim.teleport(id, spot.sx, spot.sz, spot.heading, info.stop.pose.y);
+    sim.pin(id, true);
+    sim.setHold(id, CLIP.sit);
+    if (!instant) {
+      sim.playOnce(id, CLIP.sit_down, 1, sim.clipDuration(id, CLIP.sit_down), false);
+    } else {
+      sim.resetClip(id);
+    }
+    info.seated = true;
+  }
+
+  function beginStand(id, info) {
+    info.rising = true;
+    sim.setHold(id, -1);
+    const duration = sim.clipDuration(id, CLIP.stand_up);
+    sim.playOnce(id, CLIP.stand_up, 1, duration, false);
+    info.riseUntil = sim.clock + duration;
+  }
+
+  function finishStand(id, info) {
+    sim.position(id, scratchPos);
+    const h = scratchPos.heading;
+    sim.teleport(id, scratchPos.x + Math.sin(h) * STAND_SHIFT, scratchPos.z - Math.cos(h) * STAND_SHIFT, h);
+    sim.pin(id, false);
+    sim.resetClip(id);
+    info.seated = false;
+    info.rising = false;
   }
 
   function waitingAt(stopId) {
@@ -884,6 +994,10 @@ export function createCrowd(world, net) {
     }
     const ready = [];
     for (const id of rec.waiting) {
+      const candidate = agents.get(id);
+      if (candidate && candidate.asker) {
+        continue;
+      }
       if (sim.isScripted(id)) {
         sim.position(id, scratchPos);
         let best = Infinity;
@@ -963,7 +1077,14 @@ export function createCrowd(world, net) {
           continue;
         }
         if (info.state === 'boarding') {
+          const progress = 1 - (info.until - sim.clock) / BOARD_DURATION;
+          const lift = Math.min(1, Math.max(0, (progress - 0.15) * 2.2));
+          sim.setYOffset(id, ALIGHT_STEP_HEIGHT * lift * lift * (3 - 2 * lift));
           if (sim.clock >= info.until) {
+            if (handoff.boarded.length >= HANDOFF_MAX) {
+              handoff.boarded.shift();
+            }
+            handoff.boarded.push({ avatar: sim.avatarOf(id), lf: door.lf, time: sim.clock });
             sim.free(id);
             agents.delete(id);
             queue.splice(k, 1);
@@ -984,7 +1105,30 @@ export function createCrowd(world, net) {
           queue.splice(k, 1);
           k--;
           job.inFlight--;
+          if (info.seated && !info.rising) {
+            const index = info.stop.waiting.indexOf(id);
+            if (index < 0) {
+              info.stop.waiting.push(id);
+            }
+            info.state = 'waiting';
+            info.door = -1;
+            if (info.spot) {
+              info.spot.occupant = id;
+            }
+            continue;
+          }
+          if (info.rising) {
+            finishStand(id, info);
+          }
           sendBack(id, info);
+          continue;
+        }
+        if (info.seated) {
+          if (!info.rising) {
+            beginStand(id, info);
+          } else if (sim.clock >= info.riseUntil) {
+            finishStand(id, info);
+          }
           continue;
         }
         if (info.via) {
@@ -1002,8 +1146,7 @@ export function createCrowd(world, net) {
         if (k === 0 && sim.isArrived(id) && !doorBusy(door)) {
           info.state = 'boarding';
           info.until = sim.clock + BOARD_DURATION + 0.05;
-          sim.scriptFace(id, inward);
-          sim.playOnce(id, CLIP_BOARD, 1, BOARD_DURATION);
+          sim.scriptGo(id, door.x - door.ox * 0.75, door.z - door.oz * 0.75, 0.85, inward);
         }
       }
     }
@@ -1028,9 +1171,33 @@ export function createCrowd(world, net) {
       job.remaining = 0;
     }
     if (job.remaining > 0) {
-      for (let n = 0; n < job.doors.length && job.remaining > 0; n++) {
-        const d = job.order[(job.cursor + n) % job.order.length];
+      let exit = null;
+      if (handoff.cabin) {
+        while (handoff.exits.length && sim.clock - handoff.exits[0].time > 40) {
+          handoff.exits.shift();
+        }
+        if (handoff.exits.length) {
+          exit = handoff.exits[0];
+        }
+      }
+      const gated = handoff.cabin && !exit && sim.clock - job.lastSpawn < EXIT_WAIT;
+      let preferred = -1;
+      if (exit) {
+        let best = Infinity;
+        for (let d = 0; d < job.doors.length; d++) {
+          const cost = Math.abs(job.doors[d].lf - exit.lf);
+          if (cost < best) {
+            best = cost;
+            preferred = d;
+          }
+        }
+      }
+      for (let n = 0; n < job.doors.length && job.remaining > 0 && !gated; n++) {
+        const d = preferred >= 0 ? preferred : job.order[(job.cursor + n) % job.order.length];
         if (sim.clock < job.next[d]) {
+          if (preferred >= 0) {
+            break;
+          }
           continue;
         }
         const door = job.doors[d];
@@ -1043,6 +1210,12 @@ export function createCrowd(world, net) {
           break;
         }
         sim.setYOffset(id, ALIGHT_STEP_HEIGHT);
+        if (exit) {
+          sim.setAvatar(id, exit.avatar);
+          handoff.exits.shift();
+          exit = null;
+        }
+        job.lastSpawn = sim.clock;
         const lateral = (rng() - 0.5) * 1.2;
         const reach = 1.5 + rng() * 0.7;
         const ex = door.x + door.ox * reach - door.oz * lateral;
@@ -1050,7 +1223,7 @@ export function createCrowd(world, net) {
         sim.scriptGo(id, ex, ez, 1.2, NaN);
         job.people.push({ id, state: 'exit', door: d, hintX: door.x + door.ox * 5, hintZ: door.z + door.oz * 5 });
         job.remaining--;
-        job.next[d] = sim.clock + ALIGHT_GAP + rng() * 0.5;
+        job.next[d] = sim.clock + (handoff.cabin ? 0.6 : ALIGHT_GAP + rng() * 0.5);
         job.cursor = (job.cursor + n + 1) % job.order.length;
         break;
       }
@@ -1143,6 +1316,7 @@ export function createCrowd(world, net) {
         cursor: 0,
         next: doors.map((door, d) => sim.clock + d * 0.35),
         remaining: n,
+        lastSpawn: sim.clock,
         people: [],
         alighted: 0,
         started: sim.clock,
@@ -1260,8 +1434,160 @@ export function createCrowd(world, net) {
         k--;
       }
     }
+    updateWaiting(dt);
     updateShelters(dt, false);
     sim.writeInstances();
+  }
+
+  let watchTimer = 0;
+  function updateWaiting(dt) {
+    for (let r = 0; r < stopList.length; r++) {
+      const list = stopList[r].waiting;
+      for (let k = 0; k < list.length; k++) {
+        const id = list[k];
+        const info = agents.get(id);
+        if (!info || info.state !== 'waiting' || !sim.isAlive(id)) {
+          continue;
+        }
+        if (info.spot && info.spot.seat && !info.seated && !info.asker && sim.isScripted(id) && sim.isArrived(id) && !sim.isLocked(id)) {
+          sitDown(id, info, false);
+        }
+        if (info.asker) {
+          updateAsker(id, info);
+        }
+      }
+    }
+    watchTimer -= dt;
+    if (watchTimer > 0 || !lastPlayer.valid) {
+      return;
+    }
+    watchTimer = 0.4;
+    for (let r = 0; r < stopList.length; r++) {
+      const rec = stopList[r];
+      if (!rec.waiting.length) {
+        continue;
+      }
+      const dx = lastPlayer.x - rec.pose.x;
+      const dz = lastPlayer.z - rec.pose.z;
+      const near = dx * dx + dz * dz < BUS_WATCH_RANGE * BUS_WATCH_RANGE;
+      for (let k = 0; k < rec.waiting.length; k++) {
+        const id = rec.waiting[k];
+        const info = agents.get(id);
+        if (!info || info.seated || info.asker || info.state !== 'waiting' || !sim.isScripted(id) || !sim.isArrived(id)) {
+          continue;
+        }
+        if (near) {
+          sim.position(id, scratchPos);
+          const bx = lastPlayer.x + Math.sin(lastPlayer.heading) * (lastPlayer.length * 0.4);
+          const bz = lastPlayer.z - Math.cos(lastPlayer.heading) * (lastPlayer.length * 0.4);
+          const h = Math.atan2(bx - scratchPos.x, -(bz - scratchPos.z));
+          const base = info.spot ? info.spot.heading : h;
+          const turn = Math.atan2(Math.sin(h - base), Math.cos(h - base));
+          sim.scriptFace(id, base + Math.max(-1.6, Math.min(1.6, turn)));
+          info.facing = true;
+        } else if (info.facing) {
+          info.facing = false;
+          if (info.spot) {
+            sim.scriptFace(id, info.spot.heading);
+          }
+        }
+      }
+    }
+  }
+
+  function frontDoorPoint(out, outward) {
+    const h = lastPlayer.heading;
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const rx = Math.cos(h);
+    const rz = Math.sin(h);
+    const ahead = lastPlayer.length * 0.5 - 1.6;
+    const side = lastPlayer.width * 0.5 + outward;
+    out.x = lastPlayer.x + fx * ahead + rx * side;
+    out.z = lastPlayer.z + fz * ahead + rz * side;
+    return out;
+  }
+
+  function updateAsker(id, info) {
+    if (info.seated) {
+      if (sim.holdOf(id) !== CLIP.sit_talk) {
+        sim.setHold(id, CLIP.sit_talk);
+      }
+      return;
+    }
+    if (!lastPlayer.valid) {
+      return;
+    }
+    sim.position(id, scratchPos);
+    frontDoorPoint(scratchFront, 0.9);
+    const dx = scratchFront.x - scratchPos.x;
+    const dz = scratchFront.z - scratchPos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < ASK_RANGE && Math.abs(lastPlayer.speed) < 1.5 && !onCarriageway(scratchFront.x, scratchFront.z)) {
+      if (d > 0.5 && !info.approached) {
+        sim.setHold(id, -1);
+        sim.scriptGo(id, scratchFront.x, scratchFront.z, 1.25, NaN);
+        return;
+      }
+      info.approached = true;
+    }
+    frontDoorPoint(scratchFront, -0.6);
+    const face = Math.atan2(scratchFront.x - scratchPos.x, -(scratchFront.z - scratchPos.z));
+    sim.scriptFace(id, face);
+    if (sim.isArrived(id) && sim.holdOf(id) !== CLIP.talk) {
+      sim.setHold(id, CLIP.talk);
+    }
+  }
+
+  function waitingPeople(stopId, out) {
+    const rec = stops.get(stopId);
+    if (!rec || !Array.isArray(out)) {
+      return 0;
+    }
+    pruneWaiting(rec);
+    let n = 0;
+    for (const id of rec.waiting) {
+      if (!sim.isAlive(id)) {
+        continue;
+      }
+      const info = agents.get(id);
+      sim.position(id, scratchPos);
+      let o = out[n];
+      if (!o) {
+        o = { x: 0, y: 0, z: 0, id: -1, headY: 0, seated: false, asker: false };
+        out[n] = o;
+      }
+      o.x = scratchPos.x;
+      o.y = scratchPos.y;
+      o.z = scratchPos.z;
+      o.id = id;
+      o.seated = !!(info && info.seated);
+      o.asker = !!(info && info.asker);
+      o.headY = scratchPos.y + (o.seated ? 1.28 : 1.68);
+      n++;
+    }
+    return n;
+  }
+
+  function markAsker(stopId, personId, on) {
+    const info = agents.get(personId);
+    if (!info || !sim.isAlive(personId) || (stopId !== undefined && stopId !== null && info.stop.id !== stopId)) {
+      return false;
+    }
+    if (on) {
+      info.asker = true;
+      info.approached = false;
+      return true;
+    }
+    if (info.asker) {
+      info.asker = false;
+      info.approached = false;
+      sim.setHold(personId, info.seated ? CLIP.sit : -1);
+      if (!info.seated && info.spot && info.state === 'waiting') {
+        sim.scriptGo(personId, info.spot.x, info.spot.z, 1.1, info.spot.heading);
+      }
+    }
+    return true;
   }
 
   function obstacles(x, z, r, out) {
@@ -1280,10 +1606,13 @@ export function createCrowd(world, net) {
     if (root.parent) {
       root.parent.remove(root);
     }
-    crowdMeshes.dispose();
+    if (crowdMeshes) {
+      crowdMeshes.dispose();
+    }
     shelters.dispose();
-    bake.dispose();
     agents.clear();
+    handoff.boarded.length = 0;
+    handoff.exits.length = 0;
   }
 
   updateShelters(0, true);
@@ -1298,6 +1627,10 @@ export function createCrowd(world, net) {
       sim.setDensity(n);
     },
     waitingAt,
+    waitingPeople,
+    markAsker,
+    handoff,
+    humans,
     spawnWaiting,
     board,
     alight,
@@ -1325,7 +1658,9 @@ export function createCrowd(world, net) {
       return rec ? rec.pose : null;
     },
     setShadows(on) {
-      crowdMeshes.setShadows(on);
+      if (crowdMeshes) {
+        crowdMeshes.setShadows(on);
+      }
     },
     stats() {
       return {
@@ -1337,7 +1672,7 @@ export function createCrowd(world, net) {
         sheltersDrawn: shelterCount,
         jobs: jobs.length,
         graph: graph.stats,
-        bake: { ...bake.stats, width: bake.width, height: bake.height, vertices: bake.vertexCount, fps: VAT_FPS },
+        people: humans ? { ...humans.stats, drawn: sim.drawn, shadowed: sim.drawnShadow, ...(crowdMeshes ? crowdMeshes.stats() : {}) } : null,
         sim: { ...sim.stats }
       };
     },

@@ -436,6 +436,48 @@ export function createCollider(world, options = {}) {
     return finishContact('building');
   }
 
+  function rayBuildings(ax, az, bx, bz, y) {
+    if (grid.count === 0) {
+      return 1;
+    }
+    if (!grid.cellRange(ax, az, bx, bz, 0, range)) {
+      return 1;
+    }
+    const dx = bx - ax;
+    const dz = bz - az;
+    let best = 1;
+    const q = grid.nextQuery();
+    for (let j = range[1]; j <= range[3]; j++) {
+      for (let k = range[0]; k <= range[2]; k++) {
+        const c = j * grid.nx + k;
+        for (let n = grid.start[c]; n < grid.start[c + 1]; n++) {
+          const e = grid.items[n];
+          if (grid.stamp[e] === q) {
+            continue;
+          }
+          grid.stamp[e] = q;
+          if (y > grid.hi[e] || y < grid.lo[e] - 1) {
+            continue;
+          }
+          const ex = grid.bx[e] - grid.ax[e];
+          const ez = grid.bz[e] - grid.az[e];
+          const den = dx * ez - dz * ex;
+          if (den > -EPS && den < EPS) {
+            continue;
+          }
+          const wx = grid.ax[e] - ax;
+          const wz = grid.az[e] - az;
+          const t = (wx * ez - wz * ex) / den;
+          const u = (wx * dz - wz * dx) / den;
+          if (t >= 0 && t < best && u >= 0 && u <= 1) {
+            best = t;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   function boxPush(box, other) {
     let best = Infinity;
     let lx = 0;
@@ -492,6 +534,7 @@ export function createCollider(world, options = {}) {
     skippedBuildings: built.skipped,
     cell,
     resolveBuildings,
+    rayBuildings,
     gatherObstacles,
     resolveObstacles,
     obstacleList: obstacles,

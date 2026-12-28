@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const FONT = '"Noto Sans Armenian", "Arial Armenian", "Mshtakan", "Sylfaen", "Segoe UI", "Arial Unicode MS", Arial, sans-serif';
 const LED_ON = '#ff9a2e';
@@ -516,6 +517,154 @@ function createDash(owned) {
   };
 }
 
+const FLOOR_Y = 0.34;
+const PODIUM_Y = 0.72;
+const REAR_Y = 0.82;
+const REAR_STEP_Z = 4.95;
+const CEILING_Y = 2.95;
+const RAIL_Y = 2.14;
+const RAIL_X = 0.42;
+const SEAT_DROP = 0.47;
+const SEAT_BACK = 0.09;
+const WHEEL_PULL = 0.13;
+const WHEEL_RAISE = 0.08;
+const MIRROR_REACH = 1.0;
+const MIRROR_SWING = -0.36;
+const PILLAR_X = 1.0;
+const PILLAR_Y0 = 0.9;
+const PILLAR_Y1 = 2.65;
+const PILLAR_Z0 = -5.75;
+const PILLAR_Z1 = -5.2;
+const PILLAR_APEX_X = 1.27;
+const PILLAR_APEX_Z = -5.6;
+const PILLAR_SLIM = 0.5;
+const PILLAR_MESHES = ['body002', 'body002_1', 'body002_2', 'glass', 'cabin_3'];
+const DASH_GLOW = [0.006, 0.007, 0.009];
+const PODIUMS = [[-1.22, -0.32, -3.85, -2.33], [0.32, 1.22, -3.5, -2.03], [-1.22, -0.32, 2.12, 3.64], [0.32, 1.22, 2.12, 3.64]];
+const SEAT_ROWS = [
+  [-1, -3.31, 1.19], [-1, -2.59, 1.19], [-1, -1.71, 0.83], [-1, 0.79, 0.83], [-1, 1.54, 0.83], [-1, 2.64, 1.19], [-1, 3.36, 1.19], [-1, 4.09, 0.83], [-1, 5.24, 1.31], [-1, 5.94, 1.31],
+  [1, -3.01, 1.19], [1, -2.29, 1.19], [1, -1.56, 0.83], [1, 0.74, 0.83], [1, 1.49, 0.83], [1, 2.64, 1.19], [1, 3.36, 1.19], [1, 5.24, 1.31], [1, 5.94, 1.31]
+];
+const POLES = [
+  [-0.3, -3.5], [-0.3, -1.9], [-0.3, 1.35], [-0.3, 3.17], [0.3, -2.48], [0.3, 0.55], [0.3, 2.45], [0.3, 5.05],
+  [1.02, -3.66], [1.02, -1.18], [1.02, 0.18], [0.42, -0.5], [-0.62, -0.62], [1.02, 3.68], [1.02, 5.02], [-0.3, 4.9]
+];
+const DOOR_POINTS = [[0.95, -4.35], [0.95, -0.5], [0.95, 4.35]];
+
+export function busFloorY(x, z) {
+  if (z > REAR_STEP_Z) {
+    return REAR_Y;
+  }
+  for (let i = 0; i < PODIUMS.length; i++) {
+    const p = PODIUMS[i];
+    if (x > p[0] && x < p[1] && z > p[2] && z < p[3]) {
+      return PODIUM_Y;
+    }
+  }
+  return FLOOR_Y;
+}
+
+function interiorLayout() {
+  const seats = [];
+  for (const [side, zc, top] of SEAT_ROWS) {
+    const xs = side < 0 ? [-0.97, -0.525] : [0.97, 0.525];
+    for (let k = 0; k < 2; k++) {
+      const x = xs[k];
+      const z = zc + SEAT_BACK;
+      seats.push({ x, z, y: top - SEAT_DROP, top, side, aisle: k === 1, approachZ: z - 0.46, floor: busFloorY(x, z - 0.4), cushionZ: zc });
+    }
+  }
+  seats.push({ x: 0, z: 5.94 + SEAT_BACK, y: 1.31 - SEAT_DROP, top: 1.31, side: 0, aisle: true, approachZ: 5.94 + SEAT_BACK - 0.46, floor: REAR_Y, cushionZ: 5.94 });
+  const standing = [];
+  for (let z = -3.3; z <= 4.55; z += 0.62) {
+    standing.push({ x: 0.2, z, y: FLOOR_Y, heading: 0, hold: 'rail' });
+    standing.push({ x: -0.2, z: z + 0.31, y: FLOOR_Y, heading: Math.PI, hold: 'rail' });
+  }
+  const free = [[0.62, -0.95, 1.2], [0.72, -0.2, 2.4], [0.35, 0.05, -0.6], [-0.85, -1.05, 0.9], [-0.95, -0.25, 1.6], [-0.6, 0.25, -2.2], [0.7, 3.95, 2.0], [0.7, 4.6, 1.0], [0.62, -3.62, 0.3]];
+  for (const [x, z, heading] of free) {
+    standing.push({ x, z, y: busFloorY(x, z), heading, hold: 'free' });
+  }
+  const doors = DOOR_POINTS.map(([x, z], index) => ({ index, x, z }));
+  return { seats, standing, doors, aisleX: 0, aisleMin: -3.75, aisleMax: 5.4, floorY: busFloorY, railY: RAIL_Y, railX: RAIL_X };
+}
+
+function buildInterior(owned) {
+  const group = new THREE.Group();
+  group.name = 'interior_detail';
+  const matPole = new THREE.MeshStandardMaterial({ color: 0xe2a90f, roughness: 0.32, metalness: 0.25, name: 'InteriorPole' });
+  const matDark = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.6, metalness: 0.3, name: 'InteriorHanger' });
+  const matFloor = new THREE.MeshStandardMaterial({ color: 0x2f3237, roughness: 0.9, metalness: 0, name: 'InteriorPodium' });
+  const matStep = new THREE.MeshStandardMaterial({ color: 0xd8a000, roughness: 0.55, metalness: 0, name: 'InteriorStep' });
+  const matButton = new THREE.MeshStandardMaterial({ color: 0xc0141c, roughness: 0.4, emissive: 0x400004, name: 'InteriorButton' });
+  owned.materials.push(matPole, matDark, matFloor, matStep, matButton);
+  const pole = [];
+  const dark = [];
+  const floor = [];
+  const step = [];
+  const button = [];
+  const cyl = (list, r, x0, y0, z0, x1, y1, z1, seg) => {
+    const a = new THREE.Vector3(x0, y0, z0);
+    const b = new THREE.Vector3(x1, y1, z1);
+    const len = a.distanceTo(b);
+    const g = new THREE.CylinderGeometry(r, r, len, seg || 10, 1, true);
+    const dir = b.clone().sub(a).normalize();
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    list.push(g);
+  };
+  const box = (list, x0, x1, y0, y1, z0, z1) => {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    list.push(g);
+  };
+  for (const [x0, x1, z0, z1] of PODIUMS) {
+    box(floor, x0, x1, FLOOR_Y, PODIUM_Y, z0, z1);
+    const inner = x0 < 0 ? x1 : x0;
+    box(step, inner - 0.025, inner + 0.025, PODIUM_Y - 0.004, PODIUM_Y + 0.004, z0, z1);
+    box(step, x0, x1, PODIUM_Y - 0.004, PODIUM_Y + 0.004, z0, z0 + 0.05);
+  }
+  box(step, -1.2, 1.2, REAR_Y - 0.004, REAR_Y + 0.004, REAR_STEP_Z, REAR_STEP_Z + 0.05);
+  for (const [x, z] of POLES) {
+    const y0 = busFloorY(x, z);
+    cyl(pole, 0.019, x, y0, z, x, CEILING_Y, z, 10);
+    const face = x > 0.5 ? -1 : x < -0.5 ? 1 : x >= 0 ? -1 : 1;
+    box(button, x + face * 0.02 - 0.025, x + face * 0.02 + 0.025, 1.38 + y0 - FLOOR_Y, 1.44 + y0 - FLOOR_Y, z - 0.03, z + 0.03);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * RAIL_X;
+    cyl(pole, 0.016, x, RAIL_Y, -3.55, x, RAIL_Y, 4.85, 8);
+    for (let z = -3.4; z <= 4.8; z += 1.6) {
+      cyl(dark, 0.012, x, RAIL_Y, z, x, CEILING_Y, z, 6);
+    }
+    for (let z = -3.1; z <= 4.6; z += 0.55) {
+      cyl(dark, 0.011, x, RAIL_Y - 0.2, z, x, RAIL_Y, z, 5);
+      const ring = new THREE.TorusGeometry(0.055, 0.011, 5, 12);
+      ring.rotateY(Math.PI / 2);
+      ring.translate(x, RAIL_Y - 0.25, z);
+      dark.push(ring);
+    }
+  }
+  const make = (list, material, name) => {
+    const g = mergeGeometries(list.map((item) => (item.index ? item.toNonIndexed() : item)), false);
+    for (const item of list) {
+      item.dispose();
+    }
+    owned.geometries.push(g);
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = name;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  make(pole, matPole, 'interior_poles');
+  make(dark, matDark, 'interior_hangers');
+  make(floor, matFloor, 'interior_podiums');
+  make(step, matStep, 'interior_steps');
+  make(button, matButton, 'interior_buttons');
+  return group;
+}
+
 function collectMaterials(root) {
   const set = new Set();
   root.traverse((o) => {
@@ -526,6 +675,35 @@ function collectMaterials(root) {
     }
   });
   return [...set];
+}
+
+function slimPillars(mesh, owned) {
+  const geometry = mesh.geometry.clone();
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (y < PILLAR_Y0 || y > PILLAR_Y1 || z < PILLAR_Z0 || z > PILLAR_Z1 || Math.abs(x) < PILLAR_X) {
+      continue;
+    }
+    const side = Math.sign(x);
+    pos.setXYZ(i, side * (PILLAR_APEX_X - (PILLAR_APEX_X - Math.abs(x)) * PILLAR_SLIM), y, PILLAR_APEX_Z + (z - PILLAR_APEX_Z) * PILLAR_SLIM);
+  }
+  pos.needsUpdate = true;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  owned.geometries.push(geometry);
+  mesh.geometry = geometry;
+}
+
+function dashGlow(mesh, owned) {
+  const material = mesh.material.clone();
+  if (material.emissive) {
+    material.emissive.setRGB(DASH_GLOW[0], DASH_GLOW[1], DASH_GLOW[2]);
+  }
+  owned.materials.push(material);
+  mesh.material = material;
 }
 
 function cloneMaterialOn(mesh, owned, cache) {
@@ -663,7 +841,33 @@ export async function createBusModel(world, kind, spec) {
     }
   });
   const steering = root.getObjectByName('steering_wheel');
+  if (steering && !procedural && kind === 'bus') {
+    steering.position.y += WHEEL_RAISE;
+    steering.position.z += WHEEL_PULL;
+  }
+  const mirrorLeft = !procedural && kind === 'bus' ? root.getObjectByName('mirror_L') : null;
+  if (mirrorLeft) {
+    mirrorLeft.scale.x *= MIRROR_REACH;
+    mirrorLeft.rotation.y += MIRROR_SWING;
+  }
+  if (!procedural && kind === 'bus') {
+    for (const name of PILLAR_MESHES) {
+      const node = root.getObjectByName(name);
+      if (node && node.isMesh) {
+        slimPillars(node, owned);
+      }
+    }
+    const panel = root.getObjectByName('cabin_3');
+    if (panel && panel.isMesh) {
+      dashGlow(panel, owned);
+    }
+  }
   const steeringBaseY = steering ? steering.rotation.y : 0;
+  let interior = null;
+  if (!procedural && kind === 'bus') {
+    inner.add(buildInterior(owned));
+    interior = interiorLayout();
+  }
   const driverEye = root.getObjectByName('driver_eye') || (() => {
     const eye = new THREE.Object3D();
     eye.name = 'driver_eye';
@@ -880,6 +1084,9 @@ export async function createBusModel(world, kind, spec) {
     halfWheelbase,
     setLamps,
     setDestination,
+    interior,
+    inner,
+    steering: steering ? { node: steering, baseY: steeringBaseY } : null,
     setPassengers() {},
     update,
     dispose

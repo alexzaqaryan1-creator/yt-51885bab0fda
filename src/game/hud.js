@@ -20,6 +20,9 @@ const ICONS = {
   turnRight: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 44V22a6 6 0 0 1 6-6h12V8l12 12-12 12v-8H22v20z"/></svg>',
   turnLeft: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M34 44V22a6 6 0 0 0-6-6H16V8L4 20l12 12v-8h10v20z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+  ac: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v4.2l2.3-2.3 1.4 1.4L13 9v2h2l3.7-3.7 1.4 1.4-2.3 2.3H22v2h-4.2l2.3 2.3-1.4 1.4L15 13h-2v2l3.7 3.7-1.4 1.4-2.3-2.3V22h-2v-4.2l-2.3 2.3-1.4-1.4L11 15v-2H9l-3.7 3.7-1.4-1.4L6.2 13H2v-2h4.2L3.9 8.7l1.4-1.4L9 11h2V9L7.3 5.3l1.4-1.4L11 6.2z"/></svg>',
+  window: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zm2 2v4h14V6zm0 6v6h14v-6zm7 1 3 3h-2v2h-2v-2H9z"/></svg>',
+  thermo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v8.3a5 5 0 1 0 6 0V5a3 3 0 0 0-3-3zm0 2a1 1 0 0 1 1 1v9.4l.5.3a3 3 0 1 1-3 0l.5-.3V5a1 1 0 0 1 1-1zm-1 6v6.2a2 2 0 1 0 2 0V10z"/></svg>',
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg>'
 };
 
@@ -213,6 +216,12 @@ export function createHud(root) {
   const comfortBar = el('div', 'yt-bar yt-comfort', left);
   const comfortFill = el('i', '', comfortBar);
   const comfortNow = el('b', 'yt-comfort-now', comfortBar);
+  const tempRow = el('div', 'yt-row yt-temp-row', left);
+  const tempLabel = el('span', 'yt-label', tempRow);
+  const tempBox = el('span', 'yt-temp', tempRow);
+  el('i', 'yt-temp-icon', tempBox, ICONS.thermo);
+  const tempValue = el('b', 'yt-num', tempBox);
+  const tempOutside = el('small', 'yt-num yt-temp-out', tempBox);
 
   const cluster = el('div', 'yt-cluster yt-panel', drive);
   const gauge = document.createElementNS(SVG_NS, 'svg');
@@ -243,7 +252,9 @@ export function createHud(root) {
   const lamps = el('div', 'yt-lamps', cluster);
   const lampLeft = el('i', 'yt-lamp yt-lamp-ind', lamps, ICONS.left);
   const lampHead = el('i', 'yt-lamp yt-lamp-head', lamps, ICONS.head);
+  const lampAc = el('i', 'yt-lamp yt-lamp-ac', lamps, ICONS.ac);
   const lampDoors = el('i', 'yt-lamp yt-lamp-doors', lamps, ICONS.doors);
+  const lampWindow = el('i', 'yt-lamp yt-lamp-window', lamps, ICONS.window);
   const lampHazard = el('i', 'yt-lamp yt-lamp-hazard', lamps, ICONS.hazard);
   const lampRight = el('i', 'yt-lamp yt-lamp-ind', lamps, ICONS.right);
   const doorText = el('div', 'yt-door-text', cluster);
@@ -281,6 +292,7 @@ export function createHud(root) {
   let lastSummary = null;
   let routeKey = null;
   let disposed = false;
+  const prevBus = { ac: null, windows: null, denied: 0 };
   const timers = new Set();
 
   function relabel() {
@@ -307,6 +319,10 @@ export function createHud(root) {
     lampHazard.title = t('hud.hazard');
     lampHead.title = t('hud.headlights');
     lampDoors.title = t('hud.doors');
+    lampAc.title = `${t('hud.ac')} (J)`;
+    lampWindow.title = `${t('hud.windows')} (U)`;
+    setText(tempLabel, t('hud.cabinTemp'));
+    gearR.title = t('hud.reverse');
     limit.title = t('hud.limit');
     speedBox.title = t('hud.speed');
     gears.title = t('hud.gear');
@@ -357,6 +373,11 @@ export function createHud(root) {
       mode = value;
     }
     hud.dataset.mode = mode;
+    if (mode === 'hidden') {
+      prevBus.ac = null;
+      prevBus.windows = null;
+      prevBus.denied = 0;
+    }
     if (mode === 'pause') {
       resumeBtn.focus({ preventScroll: true });
     }
@@ -418,6 +439,8 @@ export function createHud(root) {
     setFlag(rpmArc, 'yt-red', rpm > 2100);
     const gear = bs.gear === 'R' || bs.gear === 'N' ? bs.gear : 'D';
     setFlag(gearR, 'yt-on', gear === 'R');
+    setFlag(gearR, 'yt-rev', gear === 'R');
+    setFlag(cluster, 'yt-reversing', gear === 'R');
     setFlag(gearN, 'yt-on', gear === 'N');
     setFlag(gearD, 'yt-on', gear === 'D');
     setText(gearIndex, gear === 'D' && Number.isFinite(bs.gearIndex) && bs.gearIndex > 0 ? String(bs.gearIndex) : '');
@@ -430,6 +453,32 @@ export function createHud(root) {
     setFlag(lampDoors, 'yt-warn', doorsOpen);
     setText(doorText, t('hud.doorsState', { state: doorsOpen ? t('hud.doorsOpen') : t('hud.doorsClosed') }));
     setFlag(doorText, 'yt-warn-text', doorsOpen);
+    const ac = bs.ac === true;
+    const windowsOpen = bs.windowsOpen === true;
+    setFlag(lampAc, 'yt-on', ac);
+    setFlag(lampWindow, 'yt-open', windowsOpen);
+    if (prevBus.ac !== null && prevBus.ac !== ac) {
+      toast(t(ac ? 'toast.acOn' : 'toast.acOff'), 'info');
+    }
+    if (prevBus.windows !== null && prevBus.windows !== windowsOpen) {
+      toast(t(windowsOpen ? 'toast.windowsOpen' : 'toast.windowsClosed'), 'info');
+    }
+    prevBus.ac = ac;
+    prevBus.windows = windowsOpen;
+    const denied = Number.isFinite(bs.gearDenied) ? bs.gearDenied : 0;
+    if (denied > prevBus.denied + 0.5) {
+      toast(t('toast.gearDenied'), 'warn');
+    }
+    prevBus.denied = denied;
+    if (Number.isFinite(bs.cabinTemp)) {
+      setHidden(tempRow, false);
+      setText(tempValue, `${Math.round(bs.cabinTemp)}°`);
+      setText(tempOutside, t('hud.outsideTemp', { t: `${Math.round(bs.outsideTemp)}°` }));
+      const feels = Number.isFinite(bs.feelsTemp) ? bs.feelsTemp : bs.cabinTemp;
+      setData(tempBox, 'level', feels > 30.5 ? 'hot' : feels > 28.5 ? 'warm' : feels < 19.5 ? 'cold' : 'ok');
+    } else {
+      setHidden(tempRow, true);
+    }
 
     if (!s) {
       setHidden(next, true);

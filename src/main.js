@@ -9,6 +9,7 @@ import { GeometryBucket } from './buckets.js';
 import { ChunkRegistry } from './chunks.js';
 import { addBuildings } from './buildings.js';
 import { addRoads } from './roads.js';
+import { addBillboards } from './billboards.js';
 import { addWaterways, addWaterAreas } from './water.js';
 import { addVegetation } from './vegetation.js';
 import { Atmosphere } from './sky.js';
@@ -20,6 +21,7 @@ import { addOuterCity } from './outer.js';
 import { createRng } from './rng.js';
 import { createProgress, loadGameData, formatBytes } from './game/loader.js';
 import { createGame } from './game/game.js';
+import { createLife } from './game/life.js';
 
 const CITY_DRAW_DISTANCE = 4200;
 const CITY_CHUNK_SIZE = 800;
@@ -28,6 +30,16 @@ const HUD_PERIOD = 0.5;
 const WINDOW_GLOW = 0.8;
 const LAMP_GLOW = 3.2;
 const POOL_GLOW = 0.1;
+const DEFAULT_PIXEL_CAP = 1.25;
+const DYN_MIN = 0.6;
+const DYN_STEP = 0.05;
+const DYN_SLOW_MS = 18;
+const DYN_FAST_MS = 14;
+const DYN_VSYNC_MS = 17.6;
+const DYN_WINDOW = 1;
+const DYN_PROBE = 5;
+const DYN_CEILING_HOLD = 30;
+const DYN_WARMUP = 3;
 const statusEl = document.getElementById('status');
 const statusText = document.getElementById('status-text');
 const statusBar = document.getElementById('status-bar');
@@ -76,7 +88,7 @@ function nextFrame() {
 
 function createRenderer() {
   const renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DEFAULT_PIXEL_CAP));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -106,6 +118,7 @@ async function buildWorld(renderer, scene, data) {
     groundHeight: (x, z) => terrain.height(x, z),
     rawHeight: (x, z) => (rawCore.contains(x, z) ? rawCore.height(x, z) : terrain.height(x, z))
   });
+  surface.carveTerrain(terrain);
   const registry = new ChunkRegistry(scene, layerConfig(terrain.core));
   setStatus('Պատրաստվում են մակերևույթները…\nPreparing surfaces');
   await nextFrame();
@@ -128,6 +141,7 @@ async function buildWorld(renderer, scene, data) {
   const bucket = new GeometryBucket({ chunkSize: CITY_CHUNK_SIZE, originX: terrain.core.minX, originZ: terrain.core.minZ, layouts: { facade: { color: true }, roof: { color: true } } });
   const buildingStats = addBuildings(data.city, terrain, bucket);
   const roadStats = addRoads(data.city, terrain, bucket, surface);
+  roadStats.billboards = addBillboards(data.city, terrain, surface, scene, materials, atmosphere, renderer.capabilities.getMaxAnisotropy());
   const waterwayCount = addWaterways(terrain, bucket);
   const waterAreaCount = addWaterAreas(terrain, bucket);
   const flushStats = bucket.flush(registry, 'city', materials);
@@ -185,6 +199,16 @@ function renderFrame(app, time) {
   const dt = Math.min(0.05, rawDt);
   app.lastTime = time;
   const view = app.game ? app.game.frame(dt) : 'free';
+  if (view !== app.lastView) {
+    app.lastView = view;
+    app.dyn.enabled = view !== 'idle';
+    app.dyn.warmup = DYN_WARMUP;
+    app.dyn.sum = 0;
+    app.dyn.n = 0;
+  }
+  if (view !== 'idle') {
+    updateDynamicResolution(app, rawDt);
+  }
   if (view === 'free') {
     app.controls.update(dt);
   } else if (view === 'idle' && app.ready) {
@@ -197,6 +221,9 @@ function renderFrame(app, time) {
     app.idleTime = 0;
   }
   app.camera.updateMatrixWorld();
+  if (app.life) {
+    app.life.update(dt);
+  }
   app.atmosphere.update(app.camera, time / 1000);
   app.registry.update(app.camera.position.x, app.camera.position.z);
   app.treeLod.update(app.camera.position);
@@ -215,6 +242,70 @@ function renderFrame(app, time) {
     app.ready = true;
     window.__ready = true;
     hideStatus();
+  }
+}
+
+function applyPixelRatio(app) {
+  const base = Math.min(window.devicePixelRatio || 1, app.pixelCap);
+  const ratio = Math.max(0.5, Math.round(base * app.dyn.scale * 20) / 20);
+  if (Math.abs(app.renderer.getPixelRatio() - ratio) > 1e-3) {
+    app.renderer.setPixelRatio(ratio);
+    app.renderer.setSize(window.innerWidth, window.innerHeight);
+    app.post.setSize(window.innerWidth, window.innerHeight);
+  }
+}
+
+function setPixelCap(app, cap) {
+  const next = Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_PIXEL_CAP;
+  const d = app.dyn;
+  if (next !== app.pixelCap) {
+    d.scale = 1;
+    d.ceiling = 1;
+  }
+  app.pixelCap = next;
+  d.warmup = DYN_WARMUP;
+  d.sum = 0;
+  d.n = 0;
+  applyPixelRatio(app);
+}
+
+function updateDynamicResolution(app, rawDt) {
+  const d = app.dyn;
+  if (!d.enabled) {
+    return;
+  }
+  if (d.warmup > 0) {
+    d.warmup -= Math.min(rawDt, 0.1);
+    return;
+  }
+  if (!(rawDt > 0) || rawDt > 0.25) {
+    return;
+  }
+  d.sum += rawDt;
+  d.n++;
+  d.sinceChange += rawDt;
+  d.sinceDrop += rawDt;
+  if (d.sum < DYN_WINDOW) {
+    return;
+  }
+  const avg = (d.sum / d.n) * 1000;
+  d.avg = avg;
+  d.sum = 0;
+  d.n = 0;
+  let scale = d.scale;
+  if (avg > DYN_SLOW_MS) {
+    d.ceiling = Math.max(DYN_MIN, scale - DYN_STEP);
+    scale = Math.max(DYN_MIN, scale - (avg > 25 ? DYN_STEP * 3 : DYN_STEP * 2));
+    d.sinceDrop = 0;
+  } else if (avg < DYN_FAST_MS) {
+    scale = Math.min(1, scale + DYN_STEP);
+  } else if (avg < DYN_VSYNC_MS && d.sinceChange > DYN_PROBE && scale < 1 && (scale + DYN_STEP <= d.ceiling + 1e-6 || d.sinceDrop > DYN_CEILING_HOLD)) {
+    scale = Math.min(1, scale + DYN_STEP);
+  }
+  if (Math.abs(scale - d.scale) > 1e-6) {
+    d.scale = scale;
+    d.sinceChange = 0;
+    applyPixelRatio(app);
   }
 }
 
@@ -432,8 +523,13 @@ async function main(saved) {
     elapsed: 0,
     idleTime: 0,
     fps: 0,
-    game: null
+    game: null,
+    pixelCap: DEFAULT_PIXEL_CAP,
+    lastView: null,
+    dyn: { enabled: false, scale: 1, ceiling: 1, sum: 0, n: 0, avg: 0, warmup: DYN_WARMUP, sinceChange: 0, sinceDrop: 0 }
   };
+  app.setPixelCap = (cap) => setPixelCap(app, cap);
+  app.setShadowQuality = (quality) => app.atmosphere.setShadowQuality(quality);
   app.world = gameWorld(app, data, gameData);
   app.cameraCut = () => {
     app.lastViewProjectionValid = false;
@@ -442,6 +538,8 @@ async function main(saved) {
   bindKeys(app);
   bindResize(app);
   installHooks(app);
+  app.life = createLife(app);
+  app.world.life = app.life;
   app.game = createGame(app, {
     uiRoot: document.getElementById('ui'),
     saved,

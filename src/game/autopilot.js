@@ -12,7 +12,18 @@ const B_STOP = 0.85;
 const B_SIGNAL = 1.5;
 const B_PED = 2.4;
 const S0_CAR = 4;
+const SIDE_DROP = 2.5;
+const MIRROR_SPAN = 15;
+const MIRROR_REACH = 40;
+const MIRROR_SIDE = 6.5;
+const MIRROR_HOLD = 4;
 const S0_PED = 3;
+const PED_FINE_AHEAD = 8;
+const PED_FINE_SIDE = 1.5;
+const PED_CRAWL = 1.1;
+const PED_SOFT = 1.2;
+const PED_MARGIN = 2;
+const PED_IDLE = 0.3;
 const HEADWAY = 1.4;
 const KV = 1.4;
 const LOOK_MIN = 45;
@@ -32,7 +43,18 @@ const GATE_GIVEUP = 14;
 const CLEAR_A = 1.0;
 const HOLD_BRAKE = 0.62;
 const LOST_DIST = 14;
-const OUT_FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard'];
+const ROAD_PERIOD = 0.2;
+const ROAD_FROM = 4;
+const ROAD_TO = 44;
+const ROAD_STEP = 4;
+const POTHOLE_DEPTH = -0.03;
+const POTHOLE_SPEED = 22 / 3.6;
+const ROUGH_SPEED = 32 / 3.6;
+const TRACK_HALF = 1.0;
+const CLIMATE_PERIOD = 1.5;
+const ANSWER_DELAY = 1.8;
+const MANUAL_CLIMATE_HOLD = 30;
+const OUT_FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard', 'acToggle', 'windowToggle', 'answer'];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -56,6 +78,7 @@ function smoothstep(e0, e1, x) {
 
 export function createAutopilot(options = {}) {
   const { net, traffic, crowd, bus, session, route } = options;
+  const world = options.world || null;
   const lanes = net.lanes;
   const spec = bus.physics && bus.physics.spec ? bus.physics.spec : {};
   const wheelbase = spec.wheelbase || bus.spec.wheelbase || 5.9;
@@ -286,7 +309,7 @@ export function createAutopilot(options = {}) {
   const sz = new Float64Array(SAMPLE_COUNT);
   const sh = new Float64Array(SAMPLE_COUNT);
 
-  const out = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearRequest: null, doorToggle: false, horn: false, indicator: 0, hazard: false };
+  const out = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearRequest: null, doorToggle: false, horn: false, indicator: 0, hazard: false, acToggle: false, windowToggle: false, answer: 0 };
   const diag = {
     phase: 'drive',
     vTarget: 0,
@@ -307,7 +330,10 @@ export function createAutopilot(options = {}) {
     gateWaits: 0,
     nextStopDistance: 0,
     lost: 0,
-    stopMapMaxDist: 0
+    stopMapMaxDist: 0,
+    potholeD: Infinity,
+    roughAhead: 0,
+    answered: 0
   };
   for (let i = 0; i < stopCount; i++) {
     if (Number.isFinite(stopDist[i]) && stopDist[i] > diag.stopMapMaxDist) {
@@ -348,6 +374,85 @@ export function createAutopilot(options = {}) {
   let busV = 0;
   let busY = 0;
   let disposed = false;
+  let roadTimer = 0;
+  let potholeD = Infinity;
+  let roughAhead = 0;
+  let climateTimer = CLIMATE_PERIOD;
+  let manualClimateUntil = -1;
+  let playerAnswers = false;
+
+  function surveyRoad() {
+    const surf = world && world.surface ? world.surface : null;
+    const bump = surf && typeof surf.bumpAt === 'function' ? surf.bumpAt : null;
+    const rough = surf && typeof surf.roughnessAt === 'function' ? surf.roughnessAt : null;
+    potholeD = Infinity;
+    roughAhead = 0;
+    if (!bump && !rough) {
+      return;
+    }
+    let roughSum = 0;
+    let count = 0;
+    for (let d = ROAD_FROM; d <= ROAD_TO; d += ROAD_STEP) {
+      const p = pathPoint(sFront + d, seg);
+      const rx = Math.cos(p.h) * TRACK_HALF;
+      const rz = Math.sin(p.h) * TRACK_HALF;
+      if (bump && potholeD === Infinity) {
+        const a = bump.call(surf, p.x + rx, p.z + rz);
+        const b = bump.call(surf, p.x - rx, p.z - rz);
+        if ((Number.isFinite(a) && a < POTHOLE_DEPTH) || (Number.isFinite(b) && b < POTHOLE_DEPTH)) {
+          potholeD = d;
+        }
+      }
+      if (rough) {
+        const r = rough.call(surf, p.x, p.z);
+        if (Number.isFinite(r)) {
+          roughSum += clamp(r, 0, 1);
+          count++;
+        }
+      }
+    }
+    roughAhead = count > 0 ? roughSum / count : 0;
+  }
+
+  function roadCaps(step) {
+    roadTimer -= step;
+    if (roadTimer <= 0) {
+      roadTimer = ROAD_PERIOD;
+      surveyRoad();
+    }
+    diag.potholeD = potholeD;
+    diag.roughAhead = roughAhead;
+    if (roughAhead > 0.05) {
+      constrain(MAX_SPEED + (ROUGH_SPEED - MAX_SPEED) * clamp(roughAhead, 0, 1), 0, 'rough');
+    }
+    if (potholeD < Infinity) {
+      constrain(capAt(POTHOLE_SPEED, potholeD - 2, B_COMFORT), potholeD, 'pothole');
+    }
+  }
+
+  function cabinCare(step, bs, st) {
+    climateTimer -= step;
+    if (climateTimer <= 0 && time >= manualClimateUntil) {
+      climateTimer = CLIMATE_PERIOD;
+      const cabin = Number.isFinite(bs.cabinTemp) ? bs.cabinTemp : 24;
+      const feels = Number.isFinite(bs.feelsTemp) ? bs.feelsTemp : cabin;
+      const outside = Number.isFinite(bs.outsideTemp) ? bs.outsideTemp : 30;
+      const heating = outside < 18;
+      if (!bs.ac && (cabin > 26 || (heating && cabin < 20))) {
+        out.acToggle = true;
+      } else if (bs.ac && cabin < 20.5 && !heating) {
+        out.acToggle = true;
+      }
+      if (bs.windowsOpen && (bs.ac || cabin > 26 || feels < 20)) {
+        out.windowToggle = true;
+      }
+    }
+    const ask = st.asker;
+    if (!playerAnswers && ask && ask.pending && ask.age > ANSWER_DELAY && ask.correctKey > 0) {
+      out.answer = ask.correctKey;
+      diag.answered++;
+    }
+  }
 
   function constrain(v, d, why) {
     if (v < vT) {
@@ -651,6 +756,9 @@ export function createAutopilot(options = {}) {
       const along = (o.x - sx[bj]) * Math.sin(sh[bj]) - (o.z - sz[bj]) * Math.cos(sh[bj]);
       const gap = bj * SAMPLE_STEP + along - (c * o.length * 0.5 + sn * o.width * 0.5);
       if (gap < -2.5) {
+        if (gap > -busLength && o.speed > 0.3 && Math.cos(rel) > 0.5) {
+          constrain(Math.max(0, o.speed * Math.cos(rel) - SIDE_DROP), 0, 'side');
+        }
         continue;
       }
       let vL = o.speed * Math.cos(rel);
@@ -665,6 +773,30 @@ export function createAutopilot(options = {}) {
       const free = Math.max(0, gap - S0_CAR);
       const v = Math.min(Math.sqrt(vL * vL + 2 * B_COMFORT * free), vL + free / HEADWAY);
       constrain(v, gap, 'car');
+    }
+  }
+
+  function mirrorCheck(bs) {
+    const fx = Math.sin(bs.heading);
+    const fz = -Math.cos(bs.heading);
+    const n = Math.min(traffic.obstacles(bs.x, bs.z, MIRROR_REACH, carBuf, busY) | 0, CAR_BUF);
+    for (let i = 0; i < n; i++) {
+      const o = carBuf[i];
+      if (!(o.speed > 1.5) || Math.cos(wrap(o.heading - bs.heading)) < 0.7) {
+        continue;
+      }
+      const dx = o.x - bs.x;
+      const dz = o.z - bs.z;
+      const along = dx * fx + dz * fz;
+      const lat = -dx * fz + dz * fx;
+      if (lat > -1 || lat < -MIRROR_SIDE || along > frontOffset + 3 || along < -MIRROR_REACH) {
+        continue;
+      }
+      constrain(0, 0, 'mirror');
+      if (phaseT > MIRROR_HOLD) {
+        phaseT = MIRROR_HOLD;
+      }
+      return;
     }
   }
 
@@ -696,7 +828,7 @@ export function createAutopilot(options = {}) {
       const hx = Math.cos(sh[bj]);
       const hz = Math.sin(sh[bj]);
       const lat = Math.abs((o.x - sx[bj]) * hx + (o.z - sz[bj]) * hz);
-      const reachLat = busHalfW + (o.crossing >= 0 ? 1.6 : 0.35);
+      const reachLat = busHalfW + (o.crossing >= 0 && o.speed >= PED_IDLE ? 1.6 : 0.35);
       if (lat > reachLat) {
         continue;
       }
@@ -706,6 +838,28 @@ export function createAutopilot(options = {}) {
         continue;
       }
       stopAt(gap - S0_PED, B_PED, 'pedestrian');
+    }
+    const v = Math.abs(bs.speed || 0);
+    const bend = (bs.yawRate || 0) / Math.max(v, 0.5) * 0.5;
+    const cx = bs.x - fx * bodyShift;
+    const cz = bs.z - fz * bodyShift;
+    const halfLen = busLength * 0.5;
+    const reachAhead = PED_FINE_AHEAD + PED_MARGIN + (v * v) / (2 * PED_SOFT) + 3;
+    for (let i = 0; i < n; i++) {
+      const o = pedBuf[i];
+      if (o.crossing < 0) {
+        continue;
+      }
+      const dx = o.x - cx;
+      const dz = o.z - cz;
+      const lon = dx * fx + dz * fz;
+      const ahead = lon - halfLen;
+      if (ahead < -0.5 || ahead > reachAhead) {
+        continue;
+      }
+      if (Math.abs(dx * -fz + dz * fx - bend * lon * lon) < busHalfW + PED_FINE_SIDE) {
+        constrain(capAt(PED_CRAWL, ahead - PED_FINE_AHEAD - PED_MARGIN, PED_SOFT), ahead, 'pedestrian');
+      }
     }
   }
 
@@ -862,6 +1016,13 @@ export function createAutopilot(options = {}) {
     const st = session.state;
     busV = Number.isFinite(bs.velocity) ? bs.velocity : bs.speed || 0;
     busY = Number.isFinite(bs.y) ? bs.y : 0;
+    if (controls && (controls.acToggle || controls.windowToggle)) {
+      manualClimateUntil = time + MANUAL_CLIMATE_HOLD;
+    }
+    if (controls && controls.answer > 0) {
+      playerAnswers = true;
+    }
+    cabinCare(step, bs, st);
     if (m < 2) {
       out.brake = HOLD_BRAKE;
       return out;
@@ -931,7 +1092,11 @@ export function createAutopilot(options = {}) {
       planPieces(bs, step, look);
       sampleAhead(k);
       scanCars(bs, look);
+      if (phase === 'pullout' && sBus - pulloutS < MIRROR_SPAN) {
+        mirrorCheck(bs);
+      }
       scanPedestrians(bs);
+      roadCaps(step);
       releaseStuckLeader(step, speed);
       if (lineAheadD < Infinity && leaderGap - lineAheadD < busLength + 3 && leaderV < 1.5 && lineAheadD > 0.5) {
         stopAt(lineAheadD - 0.8, B_COMFORT, 'box');

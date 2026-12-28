@@ -12,6 +12,7 @@ const SHADOW_HALF = 320;
 const SHADOW_MAP_SIZE = 4096;
 const SKY_SCALE = 1000;
 const FOCUS_AHEAD = 150;
+const SHADOW_QUALITY = { low: { half: 120, size: 1024 }, medium: { half: 170, size: 2048 }, high: { half: SHADOW_HALF, size: SHADOW_MAP_SIZE } };
 const MIE_COEFFICIENT = 0.0025;
 const RAYLEIGH = 1.15;
 const MIE_G = 0.8;
@@ -209,6 +210,8 @@ export class Atmosphere {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.4;
     this.sun.shadow.radius = 1.5;
+    this.shadowHalf = SHADOW_HALF;
+    this.shadowSize = SHADOW_MAP_SIZE;
     this.fill = new HemisphereLight(0xbcd0f0, 0x3d342c, 0);
     this.sky = new Sky();
     this.sky.scale.setScalar(SKY_SCALE);
@@ -379,6 +382,27 @@ export class Atmosphere {
     patchMaterial(material, this.fog);
   }
 
+  setShadowQuality(quality) {
+    const q = SHADOW_QUALITY[quality] || SHADOW_QUALITY.medium;
+    if (q.half === this.shadowHalf && q.size === this.shadowSize) {
+      return;
+    }
+    this.shadowHalf = q.half;
+    this.shadowSize = q.size;
+    const shadow = this.sun.shadow;
+    shadow.camera.left = -q.half;
+    shadow.camera.right = q.half;
+    shadow.camera.top = q.half;
+    shadow.camera.bottom = -q.half;
+    shadow.camera.updateProjectionMatrix();
+    shadow.mapSize.set(q.size, q.size);
+    if (shadow.map) {
+      shadow.map.dispose();
+      shadow.map = null;
+    }
+    shadow.needsUpdate = true;
+  }
+
   update(camera, seconds) {
     this.sky.position.copy(camera.position);
     this.sky.material.uniforms.time.value = seconds;
@@ -388,7 +412,8 @@ export class Atmosphere {
 
   updateShadowFrustum(camera) {
     const forward = this.lightDir.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    this.focus.set(camera.position.x + forward.x * FOCUS_AHEAD, camera.position.y - 2, camera.position.z + forward.z * FOCUS_AHEAD);
+    const ahead = FOCUS_AHEAD * (this.shadowHalf / SHADOW_HALF);
+    this.focus.set(camera.position.x + forward.x * ahead, camera.position.y - 2, camera.position.z + forward.z * ahead);
     const d = this.keyDir;
     this.right.set(0, 1, 0).cross(d);
     if (this.right.lengthSq() < 1e-6) {
@@ -396,7 +421,7 @@ export class Atmosphere {
     }
     this.right.normalize();
     this.up.crossVectors(d, this.right).normalize();
-    const texel = (2 * SHADOW_HALF) / SHADOW_MAP_SIZE;
+    const texel = (2 * this.shadowHalf) / this.shadowSize;
     const px = this.focus.dot(this.right);
     const py = this.focus.dot(this.up);
     const sx = Math.round(px / texel) * texel;

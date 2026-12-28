@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { roadStyle, carriageWidth } from '../roads.js';
 import { createRng } from '../rng.js';
-import { CLIP_IDLE, CLIP_WALK, CLIP_BOARD, WALK_CLIP_SPEED, createOutfitPicker } from './vat.js';
+import { CLIP_IDLE, CLIP_WALK, CLIP_BOARD, writeYawMatrix } from './vat.js';
+import { CLIP, FADE_TIME } from './humans.js';
 
 export const BLOCKING_CLASSES = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified']);
 export const EDGE_WALK = 0;
@@ -13,6 +14,7 @@ export const MODE_WAIT = 3;
 export const MODE_PAUSE = 4;
 export const MODE_SCRIPT = 5;
 export const MODE_JOIN = 6;
+export const MODE_FOLLOW = 7;
 export const KIND_AMBIENT = 0;
 export const KIND_SCRIPTED = 1;
 
@@ -55,8 +57,22 @@ const CROSS_SPEED = 1.12;
 const ASSERTIVE_WAIT = 12;
 const OBSTACLE_SLOTS = 64;
 const QUALITY_WALKERS = { low: 220, medium: 420, high: 620 };
-const QUALITY_DRAW_RANGE = { low: 170, medium: 220, high: 250 };
+const QUALITY_DRAW_RANGE = { low: 140, medium: 160, high: 250 };
 const QUALITY_SHADOW_RANGE = { low: 35, medium: 45, high: 60 };
+const QUALITY_LOD_RANGE = { low: 16, medium: 26, high: 38 };
+const NO_CLIP = 255;
+const IS_WALK = new Uint8Array(256);
+IS_WALK[CLIP.walk] = 1;
+IS_WALK[CLIP.walk_slow] = 1;
+IS_WALK[CLIP.walk_fast] = 1;
+IS_WALK[CLIP.walk_phone] = 1;
+const IDLE_CHOICES = [[CLIP.idle, 0.36], [CLIP.idle2, 0.26], [CLIP.look, 0.1], [CLIP.phone_text, 0.17], [CLIP.phone_talk, 0.11]];
+const CHAT_RADIUS = 2.6;
+const GROUP_CHANCE = 0.15;
+const TRIO_CHANCE = 0.3;
+const GROUP_SIDE = 0.7;
+const GROUP_LOST = 9;
+const GROUP_PACE = 1.18;
 const CULL_RADIUS = 2.5;
 const F_SEP_X = 0;
 const F_SEP_Z = 1;
@@ -977,8 +993,7 @@ export function createPedestrians(world, graph, net, options = {}) {
   const walkerMax = Math.round(baseWalkers * 1.5);
   const capacity = options.capacity || walkerMax + 200;
   const rng = typeof world.rng === 'function' ? world.rng(options.seed ?? 0x5eed1) : createRng(options.seed ?? 0x5eed1);
-  const pickOutfit = createOutfitPicker();
-  const outfit = new Array(5);
+  const humans = options.humans || world.humans || null;
   const surface = world.surface && typeof world.surface.heightAt === 'function' ? world.surface : null;
   const ground = typeof world.heightAt === 'function' ? world.heightAt : () => 0;
   const N = graph.nodeCount;
@@ -1013,6 +1028,19 @@ export function createPedestrians(world, graph, net, options = {}) {
   const animRate = new Float32Array(capacity);
   const phase = new Float32Array(capacity);
   const lockUntil = new Float32Array(capacity);
+  const avatar = new Uint8Array(capacity);
+  const walkClip = new Uint8Array(capacity);
+  const idleClip = new Uint8Array(capacity);
+  const holdClip = new Uint8Array(capacity).fill(NO_CLIP);
+  const pinned = new Uint8Array(capacity);
+  const chatTry = new Uint8Array(capacity);
+  const partner = new Int32Array(capacity).fill(-1);
+  const prevClip = new Int16Array(capacity).fill(-1);
+  const prevParam = new Float32Array(capacity);
+  const prevRate = new Float32Array(capacity);
+  const fadeAt = new Float32Array(capacity);
+  const walkPhase = new Float32Array(capacity);
+  const walkSpeed = new Float32Array(capacity).fill(1.2);
   const tx = new Float32Array(capacity);
   const tz = new Float32Array(capacity);
   const tHead = new Float32Array(capacity);
@@ -1023,6 +1051,9 @@ export function createPedestrians(world, graph, net, options = {}) {
   const finalZ = new Float32Array(capacity);
   const finalHead = new Float32Array(capacity);
   const joinNode = new Int32Array(capacity).fill(-1);
+  const leaderOf = new Int32Array(capacity).fill(-1);
+  const sideOff = new Float32Array(capacity);
+  const backOff = new Float32Array(capacity);
   const hashStart = new Int32Array(HASH_SIZE + 1);
   const hashFill = new Int32Array(HASH_SIZE);
   const hashItems = new Int32Array(capacity);
@@ -1052,6 +1083,9 @@ export function createPedestrians(world, graph, net, options = {}) {
   const f64 = new Float64Array(11);
   const drawRange = options.drawRange || QUALITY_DRAW_RANGE[quality] || QUALITY_DRAW_RANGE.medium;
   const shadowRange = Math.min(drawRange, options.shadowRange || QUALITY_SHADOW_RANGE[quality] || QUALITY_SHADOW_RANGE.medium);
+  const lodRange = Math.min(shadowRange, options.lodRange || QUALITY_LOD_RANGE[quality] || QUALITY_LOD_RANGE.medium);
+  let drawnTotal = 0;
+  let drawnShadow = 0;
   let searchStamp = 0;
   let heapSize = 0;
   let frameStamp = 0;
@@ -1306,22 +1340,112 @@ export function createPedestrians(world, graph, net, options = {}) {
     return length;
   }
 
+  function switchClip(i, target, fade) {
+    const from = clip[i];
+    if (fade && from !== NO_CLIP) {
+      prevClip[i] = from;
+      prevParam[i] = animParam[i];
+      prevRate[i] = animRate[i];
+      fadeAt[i] = clock;
+    } else {
+      prevClip[i] = -1;
+    }
+    clip[i] = target;
+    if (IS_WALK[target]) {
+      animRate[i] = 0;
+      animParam[i] = walkPhase[i];
+    } else {
+      animParam[i] = phase[i] * 3.7;
+      animRate[i] = 0.9 + 0.2 * ((phase[i] * 7.3) % 1);
+    }
+  }
+
   function setClip(i, c) {
     if (clock < lockUntil[i]) {
       return;
     }
-    if (clip[i] !== c) {
-      clip[i] = c;
-      animParam[i] = phase[i];
-      animRate[i] = c === CLIP_WALK ? Math.max(0.6, pref[i] / WALK_CLIP_SPEED) : 0.85 + 0.3 * ((phase[i] * 7.3) % 1);
+    let target = c;
+    if (holdClip[i] !== NO_CLIP) {
+      target = holdClip[i];
+    } else if (c === CLIP_WALK) {
+      target = walkClip[i];
+    } else if (c === CLIP_IDLE) {
+      target = idleClip[i];
+    }
+    if (clip[i] !== target) {
+      switchClip(i, target, true);
     }
   }
 
-  function playOnce(i, c, rate, duration) {
-    clip[i] = c;
+  function playOnce(i, c, rate, duration, fade) {
+    switchClip(i, c, fade !== false);
     animParam[i] = clock;
     animRate[i] = rate;
     lockUntil[i] = clock + duration / rate;
+  }
+
+  function pickIdle() {
+    let r = rng();
+    for (let k = 0; k < IDLE_CHOICES.length; k++) {
+      r -= IDLE_CHOICES[k][1];
+      if (r <= 0) {
+        return IDLE_CHOICES[k][0];
+      }
+    }
+    return CLIP.idle;
+  }
+
+  function assignAvatar(i, a) {
+    avatar[i] = a;
+    const entry = humans ? humans.avatars[a] : null;
+    const older = entry ? entry.tags.includes('older') : false;
+    if (walkClip[i] !== CLIP.walk_phone) {
+      walkClip[i] = pref[i] < 1.0 || (older && pref[i] < 1.25) ? CLIP.walk_slow : pref[i] > 1.48 ? CLIP.walk_fast : CLIP.walk;
+    }
+    walkSpeed[i] = humans ? humans.clipSpeed(a, walkClip[i]) : 1.2;
+  }
+
+  function endChat(i) {
+    const p = partner[i];
+    if (p >= 0) {
+      partner[p] = -1;
+      holdClip[p] = NO_CLIP;
+    }
+    partner[i] = -1;
+    holdClip[i] = NO_CLIP;
+  }
+
+  function findPartner(i) {
+    const x = px[i];
+    const z = pz[i];
+    const gx = Math.floor(x / HASH_CELL);
+    const gz = Math.floor(z / HASH_CELL);
+    for (let oz = -2; oz <= 2; oz++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        const h = (Math.imul(gx + ox, 92837111) ^ Math.imul(gz + oz, 689287499)) & (HASH_SIZE - 1);
+        for (let k = hashStart[h]; k < hashStart[h + 1]; k++) {
+          const j = hashItems[k];
+          if (j === i || mode[j] !== MODE_PAUSE || partner[j] >= 0 || holdClip[j] !== NO_CLIP) {
+            continue;
+          }
+          const dx = x - px[j];
+          const dz = z - pz[j];
+          if (dx * dx + dz * dz > CHAT_RADIUS * CHAT_RADIUS) {
+            continue;
+          }
+          partner[i] = j;
+          partner[j] = i;
+          const talker = rng() < 0.5;
+          holdClip[i] = talker ? CLIP.talk : CLIP.listen;
+          holdClip[j] = talker ? CLIP.listen : CLIP.talk;
+          const t = 9 + rng() * 14;
+          timer[i] = t;
+          timer[j] = t + rng() * 2;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function allocate() {
@@ -1345,10 +1469,19 @@ export function createPedestrians(world, graph, net, options = {}) {
     vz[i] = 0;
     head[i] = heading;
     const elderly = rng() < 0.1;
-    pref[i] = elderly ? 1.1 + rng() * 0.1 : 1.15 + rng() * 0.45;
+    const phoneUser = rng() < 0.09;
+    pref[i] = elderly ? 0.82 + rng() * 0.15 : phoneUser ? 0.95 + rng() * 0.15 : 1.08 + rng() * 0.5;
     latf[i] = 0.1 + rng() * 0.75;
-    const female = rng() < 0.52;
-    scale[i] = female ? 0.88 + rng() * 0.07 : 0.95 + rng() * 0.08;
+    scale[i] = 0.96 + rng() * 0.08;
+    walkClip[i] = phoneUser ? CLIP.walk_phone : CLIP.walk;
+    idleClip[i] = phoneUser ? CLIP.phone_text : pickIdle();
+    holdClip[i] = NO_CLIP;
+    pinned[i] = 0;
+    chatTry[i] = 0;
+    endChat(i);
+    prevClip[i] = -1;
+    walkPhase[i] = rng() * 2;
+    assignAvatar(i, humans ? humans.pick(rng) : 0);
     timer[i] = 0;
     waitT[i] = 0;
     yoff[i] = 0;
@@ -1366,10 +1499,8 @@ export function createPedestrians(world, graph, net, options = {}) {
     arrived[i] = 0;
     hasFinal[i] = 0;
     joinNode[i] = -1;
+    leaderOf[i] = -1;
     setClip(i, CLIP_IDLE);
-    if (meshes) {
-      meshes.setColor(i, pickOutfit(rng, outfit));
-    }
   }
 
   function freeAgent(i) {
@@ -1379,7 +1510,15 @@ export function createPedestrians(world, graph, net, options = {}) {
     if (kind[i] === KIND_AMBIENT) {
       ambientAlive--;
     }
+    endChat(i);
+    pinned[i] = 0;
     mode[i] = MODE_FREE;
+    leaderOf[i] = -1;
+    for (let k = 0; k < highWater; k++) {
+      if (leaderOf[k] === i) {
+        leaderOf[k] = -2;
+      }
+    }
     while (highWater > 0 && mode[highWater - 1] === MODE_FREE) {
       highWater--;
     }
@@ -1465,9 +1604,109 @@ export function createPedestrians(world, graph, net, options = {}) {
       }
       ambientAlive++;
       stats.spawns++;
+      if (rng() < GROUP_CHANCE) {
+        spawnGroup(i, rng() < TRIO_CHANCE ? 2 : 1);
+      }
       return true;
     }
     return false;
+  }
+
+  function spawnGroup(lead, count) {
+    if (walkClip[lead] === CLIP.walk_phone) {
+      walkClip[lead] = CLIP.walk;
+      idleClip[lead] = pickIdle();
+    }
+    pref[lead] = Math.min(pref[lead], GROUP_PACE);
+    latf[lead] = 0.35 + rng() * 0.3;
+    assignAvatar(lead, avatar[lead]);
+    const h = head[lead];
+    const rx = Math.cos(h);
+    const rz = Math.sin(h);
+    for (let c = 0; c < count; c++) {
+      const j = allocate();
+      if (j < 0) {
+        return;
+      }
+      mode[j] = MODE_FOLLOW;
+      const side = (c === 0 ? 1 : -1) * GROUP_SIDE * (0.9 + rng() * 0.2);
+      initAgent(j, px[lead] + rx * side, pz[lead] + rz * side, py[lead], h, KIND_AMBIENT);
+      mode[j] = MODE_FOLLOW;
+      leaderOf[j] = lead;
+      sideOff[j] = side;
+      backOff[j] = c === 0 ? rng() * 0.25 : 0.35 + rng() * 0.3;
+      walkClip[j] = CLIP.walk;
+      idleClip[j] = pickIdle();
+      pref[j] = pref[lead];
+      assignAvatar(j, humans ? humans.pick(rng) : 0);
+      curEdge[j] = curEdge[lead];
+      ambientAlive++;
+      stats.spawns++;
+    }
+  }
+
+  function stepFollow(i, dt) {
+    const L = leaderOf[i];
+    if (L < 0 || mode[L] === MODE_FREE || mode[L] === MODE_FOLLOW) {
+      leaderOf[i] = -1;
+      endChat(i);
+      release(i);
+      return;
+    }
+    const h = head[L];
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const tx = px[L] + Math.cos(h) * sideOff[i] - fx * backOff[i];
+    const tz = pz[L] + Math.sin(h) * sideOff[i] - fz * backOff[i];
+    let dx = tx - px[i];
+    let dz = tz - pz[i];
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > GROUP_LOST) {
+      leaderOf[i] = -1;
+      endChat(i);
+      release(i);
+      return;
+    }
+    const leadSpeed = Math.sqrt(vx[L] * vx[L] + vz[L] * vz[L]);
+    const gain = Math.min(1.6, d * 1.8);
+    if (d > 1e-4) {
+      dx /= d;
+      dz /= d;
+    }
+    f64[F_DIR_X] = fx;
+    f64[F_DIR_Z] = fz;
+    separation(i);
+    f64[F_SEP_X] *= 0.3;
+    f64[F_SEP_Z] *= 0.3;
+    f64[F_DES_X] = vx[L] + dx * gain;
+    f64[F_DES_Z] = vz[L] + dz * gain;
+    f64[F_CAP] = Math.max(0.6, leadSpeed * 1.3, pref[i] * 1.4);
+    steer(i, dt);
+    avoidPlayer(i);
+    const e = curEdge[L];
+    curEdge[i] = e;
+    if (e >= 0) {
+      clampToEdge(i, e);
+    }
+    py[i] += (py[L] - py[i]) * Math.min(1, dt * 8);
+    if (mode[L] === MODE_PAUSE && partner[L] < 0 && partner[i] < 0 && holdClip[L] === NO_CLIP && leadSpeed < 0.2) {
+      partner[L] = i;
+      partner[i] = L;
+      chatTry[L] = 1;
+      const talker = rng() < 0.5;
+      holdClip[L] = talker ? CLIP.talk : CLIP.listen;
+      holdClip[i] = talker ? CLIP.listen : CLIP.talk;
+    }
+    const moving = faceVelocity(i, dt, 0.3);
+    if (!moving) {
+      if (partner[i] === L) {
+        f64[F_HEAD] = Math.atan2(px[L] - px[i], -(pz[L] - pz[i]));
+      } else {
+        f64[F_HEAD] = h;
+      }
+      turnTo(i, dt, 3);
+    }
+    setClip(i, moving ? CLIP_WALK : CLIP_IDLE);
   }
 
   function stealAmbient() {
@@ -2012,7 +2251,7 @@ export function createPedestrians(world, graph, net, options = {}) {
     } else {
       f64[F_HEAD] = Math.atan2(faceX, -faceZ);
       turnTo(i, dt, 4);
-      setClip(i, CLIP_IDLE);
+      setClip(i, waitT[i] > 0.6 && idleClip[i] !== CLIP.phone_text ? CLIP.look : CLIP_IDLE);
     }
     ensureHeights(at, at);
     py[i] = nodeY[at];
@@ -2063,12 +2302,29 @@ export function createPedestrians(world, graph, net, options = {}) {
       ensureHeights(n, n);
       py[i] = nodeY[n];
     }
-    setClip(i, CLIP_IDLE);
     if (mode[i] === MODE_PAUSE) {
+      if (chatTry[i] === 0) {
+        chatTry[i] = 1;
+        findPartner(i);
+      }
+      let p = partner[i];
+      if (p >= 0 && mode[p] !== MODE_PAUSE && mode[p] !== MODE_FOLLOW) {
+        endChat(i);
+        p = -1;
+      }
+      if (p >= 0) {
+        f64[F_HEAD] = Math.atan2(px[p] - px[i], -(pz[p] - pz[i]));
+        turnTo(i, dt, 3);
+      }
+      setClip(i, CLIP_IDLE);
       timer[i] -= dt;
       if (timer[i] <= 0) {
+        endChat(i);
+        chatTry[i] = 0;
         mode[i] = MODE_PLAN;
       }
+    } else {
+      setClip(i, CLIP_IDLE);
     }
   }
 
@@ -2087,11 +2343,13 @@ export function createPedestrians(world, graph, net, options = {}) {
       vx[i] = 0;
       vz[i] = 0;
       if (!locked) {
-        f64[F_DIR_X] = 0;
-        f64[F_DIR_Z] = 0;
-        separation(i);
-        px[i] += f64[F_SEP_X] * 0.6 * dt;
-        pz[i] += f64[F_SEP_Z] * 0.6 * dt;
+        if (pinned[i] === 0) {
+          f64[F_DIR_X] = 0;
+          f64[F_DIR_Z] = 0;
+          separation(i);
+          px[i] += f64[F_SEP_X] * 0.6 * dt;
+          pz[i] += f64[F_SEP_Z] * 0.6 * dt;
+        }
         setClip(i, CLIP_IDLE);
       }
       const th = tHead[i];
@@ -2207,8 +2465,16 @@ export function createPedestrians(world, graph, net, options = {}) {
         stepScript(i, stepDt);
       } else if (m === MODE_JOIN) {
         stepJoin(i, stepDt);
+      } else if (m === MODE_FOLLOW) {
+        stepFollow(i, stepDt);
       } else {
         stepIdle(i, stepDt);
+      }
+      if (IS_WALK[clip[i]]) {
+        const sp = Math.sqrt(vx[i] * vx[i] + vz[i] * vz[i]);
+        const rate = Math.min(1.6, Math.max(0.55, sp / walkSpeed[i]));
+        walkPhase[i] = (walkPhase[i] + stepDt * rate) % 600;
+        animParam[i] = walkPhase[i];
       }
     }
     countOccupancy();
@@ -2224,6 +2490,8 @@ export function createPedestrians(world, graph, net, options = {}) {
     const cz = view ? camPos.z : centreZ;
     const near2 = shadowRange * shadowRange;
     const far2 = drawRange * drawRange;
+    const lod2 = lodRange * lodRange;
+    meshes.begin();
     let n = 0;
     for (let i = 0; i < highWater; i++) {
       if (mode[i] === MODE_FREE) {
@@ -2231,8 +2499,9 @@ export function createPedestrians(world, graph, net, options = {}) {
       }
       const dx = px[i] - cx;
       const dz = pz[i] - cz;
-      if (!ranged || dx * dx + dz * dz < near2) {
-        writeSlot(n++, i);
+      const d2 = dx * dx + dz * dz;
+      if (!ranged || d2 < near2) {
+        writeSlot(n++, i, true, d2 < lod2 && (!view || d2 < 9 || inView(px[i], py[i] + 0.9, pz[i], CULL_RADIUS)));
       }
     }
     const shadowCount = n;
@@ -2245,52 +2514,32 @@ export function createPedestrians(world, graph, net, options = {}) {
         const dz = pz[i] - cz;
         const d2 = dx * dx + dz * dz;
         if (d2 >= near2 && d2 < far2 && (!view || inView(px[i], py[i] + 0.9, pz[i], CULL_RADIUS))) {
-          writeSlot(n++, i);
+          writeSlot(n++, i, false, false);
         }
       }
     }
-    meshes.setCount(n, shadowCount);
+    meshes.end();
     meshes.setTime(clock);
+    drawnTotal = n;
+    drawnShadow = shadowCount;
   }
 
-  function writeSlot(n, i) {
-    const m = meshes.matrixArray;
-    const an = meshes.animArray;
-    const o = n * 16;
-    const s = scale[i];
-    const c = Math.cos(head[i]) * s;
-    const sn = Math.sin(head[i]) * s;
-    m[o] = c;
-    m[o + 1] = 0;
-    m[o + 2] = sn;
-    m[o + 3] = 0;
-    m[o + 4] = 0;
-    m[o + 5] = s;
-    m[o + 6] = 0;
-    m[o + 7] = 0;
-    m[o + 8] = -sn;
-    m[o + 9] = 0;
-    m[o + 10] = c;
-    m[o + 11] = 0;
-    m[o + 12] = px[i];
-    m[o + 13] = py[i] + yoff[i];
-    m[o + 14] = pz[i];
-    m[o + 15] = 1;
-    const a = n * 4;
-    an[a] = clip[i];
-    an[a + 1] = animParam[i];
-    an[a + 2] = animRate[i];
-    an[a + 3] = 0;
-    meshes.place(n, i);
+  function writeSlot(n, i, cast, near) {
+    writeYawMatrix(meshes.matrix, px[i], py[i] + yoff[i], pz[i], head[i], scale[i]);
+    const a = meshes.anim;
+    a[0] = clip[i];
+    a[1] = animParam[i];
+    a[2] = animRate[i];
+    a[3] = fadeAt[i];
+    a[4] = prevClip[i] >= 0 && clock - fadeAt[i] < FADE_TIME ? prevClip[i] : -1;
+    a[5] = prevParam[i];
+    a[6] = prevRate[i];
+    a[7] = 0;
+    meshes.push(avatar[i], near ? 0 : 1, cast);
   }
 
   function attachMeshes(target) {
     meshes = target;
-    for (let i = 0; i < highWater; i++) {
-      if (mode[i] !== MODE_FREE) {
-        meshes.setColor(i, pickOutfit(rng, outfit));
-      }
-    }
   }
 
   function spawnScripted(x, z, heading, y) {
@@ -2425,7 +2674,14 @@ export function createPedestrians(world, graph, net, options = {}) {
     capacity,
     walkerMax,
     stats,
-    arrays: { mode, kind, px, pz, py, head, curEdge, clip, scale, vx, vz },
+    arrays: { mode, kind, px, pz, py, head, curEdge, clip, scale, vx, vz, avatar },
+    humans,
+    get drawn() {
+      return drawnTotal;
+    },
+    get drawnShadow() {
+      return drawnShadow;
+    },
     get clock() {
       return clock;
     },
@@ -2460,8 +2716,69 @@ export function createPedestrians(world, graph, net, options = {}) {
     scriptFace(i, heading) {
       tHead[i] = heading;
     },
-    playOnce(i, c, rate, duration) {
-      playOnce(i, c, rate, duration);
+    playOnce(i, c, rate, duration, fade) {
+      playOnce(i, c, rate, duration, fade);
+    },
+    setHold(i, c) {
+      if (mode[i] === MODE_FREE) {
+        return;
+      }
+      if (partner[i] >= 0) {
+        endChat(i);
+      }
+      holdClip[i] = Number.isInteger(c) && c >= 0 && c < NO_CLIP ? c : NO_CLIP;
+      setClip(i, CLIP_IDLE);
+    },
+    holdOf(i) {
+      return holdClip[i] === NO_CLIP ? -1 : holdClip[i];
+    },
+    pin(i, on) {
+      pinned[i] = on ? 1 : 0;
+    },
+    isPinned(i) {
+      return pinned[i] === 1;
+    },
+    teleport(i, x, z, heading, y) {
+      if (mode[i] === MODE_FREE) {
+        return;
+      }
+      px[i] = x;
+      pz[i] = z;
+      if (Number.isFinite(y)) {
+        py[i] = y;
+      }
+      tx[i] = x;
+      tz[i] = z;
+      vx[i] = 0;
+      vz[i] = 0;
+      arrived[i] = 1;
+      if (Number.isFinite(heading)) {
+        head[i] = heading;
+        tHead[i] = heading;
+      }
+    },
+    avatarOf(i) {
+      return avatar[i];
+    },
+    setAvatar(i, a) {
+      if (humans && a >= 0 && a < humans.avatars.length) {
+        assignAvatar(i, a);
+      }
+    },
+    clipDuration(i, c) {
+      return humans ? humans.clipDuration(avatar[i], c) : 1;
+    },
+    speedOf(i) {
+      return Math.sqrt(vx[i] * vx[i] + vz[i] * vz[i]);
+    },
+    isLocked(i) {
+      return clock < lockUntil[i];
+    },
+    resetClip(i) {
+      prevClip[i] = -1;
+      clip[i] = NO_CLIP;
+      lockUntil[i] = 0;
+      setClip(i, CLIP_IDLE);
     },
     boardClip: CLIP_BOARD,
     isArrived(i) {

@@ -10,6 +10,8 @@ const PAD_SMOOTH = 0.06;
 const PAD_BUTTONS = 17;
 const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard'];
+const EVENT_FIELDS = ['acToggle', 'windowToggle', 'answer'];
+const ANSWER_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3, Numpad1: 1, Numpad2: 2, Numpad3: 3 };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -56,12 +58,15 @@ export function createInput(dom) {
     pause: false,
     lights: false,
     resetLook: false,
+    acToggle: false,
+    windowToggle: false,
+    answer: 0,
     source: 'keyboard'
   };
   const kb = { throttle: 0, brake: 0, steer: 0 };
   const pad = { throttle: 0, brake: 0, steer: 0, horn: false, active: false };
   const toggles = { handbrake: false, hazard: false, indicator: 0, armed: false };
-  const events = { gear: null, door: false, camera: false, pause: false, lights: false, resetLook: false };
+  const events = { gear: null, door: false, camera: false, pause: false, lights: false, resetLook: false, ac: false, windows: false, answer: 0 };
   let autopilot = null;
   let speed = 0;
   let gear = 'N';
@@ -106,10 +111,19 @@ export function createInput(dom) {
       case 'KeyV':
         events.resetLook = true;
         break;
+      case 'KeyJ':
+        events.ac = true;
+        break;
+      case 'KeyU':
+        events.windows = true;
+        break;
       case 'Escape':
         events.pause = true;
         break;
       default:
+        if (ANSWER_KEYS[code] !== undefined) {
+          events.answer = ANSWER_KEYS[code];
+        }
         break;
     }
   }
@@ -283,6 +297,9 @@ export function createInput(dom) {
     controls.pause = events.pause;
     controls.lights = events.lights;
     controls.resetLook = events.resetLook;
+    controls.acToggle = events.ac;
+    controls.windowToggle = events.windows;
+    controls.answer = events.answer;
     controls.source = pad.active ? 'gamepad' : 'keyboard';
     events.gear = null;
     events.door = false;
@@ -290,12 +307,21 @@ export function createInput(dom) {
     events.pause = false;
     events.lights = false;
     events.resetLook = false;
+    events.ac = false;
+    events.windows = false;
+    events.answer = 0;
     if (autopilot) {
       const result = autopilot(step, controls, state);
       if (result && typeof result === 'object') {
         for (let i = 0; i < FIELDS.length; i++) {
           const field = FIELDS[i];
           if (result[field] !== undefined) {
+            controls[field] = result[field];
+          }
+        }
+        for (let i = 0; i < EVENT_FIELDS.length; i++) {
+          const field = EVENT_FIELDS[i];
+          if (result[field]) {
             controls[field] = result[field];
           }
         }

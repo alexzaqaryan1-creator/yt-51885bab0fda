@@ -8,10 +8,33 @@ import { createSignalLights } from './net-lights.js';
 const CAP = 340;
 const PLAN = 8;
 const QUALITY = {
-  low: { cars: 120, render: 320, shadows: false },
-  medium: { cars: 200, render: 480, shadows: true },
-  high: { cars: 280, render: 680, shadows: true }
+  low: { cars: 120, render: 320, shadows: false, lod: 28, shadowLod: false },
+  medium: { cars: 200, render: 480, shadows: true, lod: 42, shadowLod: false },
+  high: { cars: 280, render: 680, shadows: true, lod: 64, shadowLod: true }
 };
+const CLS_NAMES = ['car', 'taxi', 'van', 'truck', 'bus', 'minibus', 'moto'];
+const CLS_ID = { car: 0, taxi: 1, van: 2, truck: 3, bus: 4, minibus: 5, moto: 6 };
+const CLS_PARAMS = [
+  { a: 1.4, s0: 2.0, t0: 1.25, t1: 1.6, v0: 0.85, v1: 1.05, bold: 0.12 },
+  { a: 1.6, s0: 1.8, t0: 1.1, t1: 1.4, v0: 0.9, v1: 1.08, bold: 0.25 },
+  { a: 1.15, s0: 2.4, t0: 1.4, t1: 1.7, v0: 0.82, v1: 0.98, bold: 0.06 },
+  { a: 0.85, s0: 3.2, t0: 1.7, t1: 2.0, v0: 0.72, v1: 0.86, bold: 0 },
+  { a: 0.9, s0: 3.0, t0: 1.6, t1: 1.9, v0: 0.75, v1: 0.88, bold: 0 },
+  { a: 1.3, s0: 2.2, t0: 1.1, t1: 1.4, v0: 0.88, v1: 1.02, bold: 0.3 },
+  { a: 2.6, s0: 1.4, t0: 0.9, t1: 1.1, v0: 0.92, v1: 1.1, bold: 0.2 }
+];
+const STOP_LOOK = 70;
+const STOP_MIN_GAP = 30;
+const STOP_PLAYER_CLEAR = 45;
+const PULL_OUT = 3.2;
+const PLAYER_S0 = 3.2;
+const PLAYER_STOP_S0 = 5.2;
+const BUS_STOP_S0 = 4.6;
+const PASS_WAIT = 6;
+const LEAN_MAX = 0.6;
+const GRID_CELL = 16;
+const GRID_BUCKETS = 4096;
+const GUARD_DH = 0.35;
 const DENSITY_WORDS = { low: 0.55, normal: 1, heavy: 1.45 };
 const MAX_CARS = 320;
 const MIN_CARS = 30;
@@ -22,6 +45,7 @@ const TELEPORT = 250;
 const SPAWN_CELL = 64;
 const SPAWN_SAMPLE = 30;
 const SPAWN_CLEAR = 14;
+const SPAWN_BACK = 45;
 const IDM_T = 1.4;
 const IDM_A = 1.4;
 const IDM_B = 2.5;
@@ -36,6 +60,8 @@ const YELLOW_B_BOLD = 3.2;
 const CLEAR_A = 1.4;
 const CLEAR_A_BOLD = 2.0;
 const CROSS_GAP = 0.4;
+const BOX_PATIENCE = 20;
+const SIBLING_GAP = 2.5;
 const ETA_A = 1.3;
 const FOREIGN_HALF = 2.0;
 const MERGE_CLEAR = 2.2;
@@ -55,12 +81,47 @@ const MAX_OBSTACLES = 512;
 const PED_RADIUS = 220;
 const MAX_TRANSIENT = 64;
 const PLAYER_QUERY = 9;
-const LAMP_ROLES = ['brake', 'indL', 'indR'];
-const PALETTE = [
-  [0xf2f2ef, 30], [0x151618, 14], [0x2a2c30, 11], [0xb9bcc0, 17], [0x8d9196, 13],
-  [0x7a1d1d, 3], [0x1f3554, 3], [0x2c3d2b, 2], [0xc9b99a, 2], [0x6e2233, 2], [0xf2a12e, 2], [0x4a6b8a, 1]
-];
-const OLD_PALETTE = [[0xe8e3d6, 30], [0x7d1f1f, 15], [0x1f2f4a, 12], [0xc8bf9e, 15], [0x2f4a2e, 10], [0xd9d4c4, 10], [0x5a5c60, 8]];
+const BOX_MARGIN = 1.5;
+const STUCK_FAR = 150;
+const STILL_V = 0.3;
+const FREE_GAP = 2.5;
+const PASS_STILL = 4;
+const PASS_STEP = 1;
+const PASS_MAX = 26;
+const PASS_PAD = 0.35;
+const JAM_WAIT = 8;
+const NARROW_GAP = 0.45;
+const NARROW_SHIFT = 0.8;
+const RIDER_SHIFT = 0.6;
+const WIDE_LANE = 5;
+const WIDE_SHIFT = 1.5;
+const WIDE_EDGE = 0.8;
+const GUARD_REACH = 34;
+const GUARD_SIDE = 0.35;
+const GUARD_SAMPLES = 10;
+const BODY_PAD = 0.03;
+const PLAYER_SIDE = 0.5;
+const PLAYER_SIDE_SLOW = 0.6;
+const CYCLE_PEN = 0.2;
+const SWEEP_STEP = 1;
+const SWEEP_MAX = 20;
+const SWEEP_REACH = 18;
+const SWEEP_HOLD = 0.3;
+const PALETTES = {
+  car: [
+    [0xf2f2ef, 30], [0x151618, 14], [0x2a2c30, 11], [0xb9bcc0, 17], [0x8d9196, 13],
+    [0x7a1d1d, 3], [0x1f3554, 3], [0x2c3d2b, 2], [0xc9b99a, 2], [0x6e2233, 2], [0x4a6b8a, 2], [0x9a4a22, 1]
+  ],
+  exec: [[0x101113, 34], [0x24272b, 14], [0xeeeeea, 18], [0xa9adb2, 16], [0x5d6166, 10], [0x1a2a40, 5], [0x3b1418, 3]],
+  old: [[0xe8e3d6, 26], [0x7d1f1f, 15], [0x1f2f4a, 12], [0xc8bf9e, 13], [0x2f4a2e, 10], [0xd9d4c4, 8], [0x5a5c60, 8], [0x8a6a2a, 4], [0x3a5f7a, 4]],
+  sport: [[0xb3121b, 18], [0xeeeeea, 18], [0x101113, 20], [0x1c4fa0, 12], [0xa9adb2, 14], [0xf0b81c, 6], [0x2c5e3a, 6], [0xd35a12, 6]],
+  suv: [[0x101113, 30], [0xf2f2ef, 26], [0xa9adb2, 16], [0x4b4f54, 14], [0x24344a, 6], [0x5a4a38, 4], [0x6e1c1c, 4]],
+  taxi: [[0xf2a12e, 46], [0xf2f2ef, 20], [0xe8c21e, 14], [0x151618, 10], [0xb9bcc0, 10]],
+  van: [[0xf2f2ef, 62], [0xb9bcc0, 12], [0x1f3554, 8], [0x8a1d1d, 6], [0xd8d2c2, 8], [0x2c3d2b, 4]],
+  truck: [[0xf2f2ef, 40], [0x1f3554, 14], [0x8a1d1d, 12], [0x2c5e3a, 10], [0xd8b21c, 8], [0x5d6166, 10], [0xd35a12, 6]],
+  courier: [[0xf4c400, 40], [0xf07a14, 34], [0x2bb04a, 26]],
+  fixed: [[0xffffff, 1]]
+};
 
 function pickWeighted(list, r) {
   let total = 0;
@@ -75,6 +136,40 @@ function pickWeighted(list, r) {
     }
   }
   return list[list.length - 1][0];
+}
+
+function satAxis(ux, uz, dx, dz, afx, afz, ahl, ahw, bfx, bfz, bhl, bhw) {
+  const ra = Math.abs(afx * ux + afz * uz) * ahl + Math.abs(-afz * ux + afx * uz) * ahw;
+  const rb = Math.abs(bfx * ux + bfz * uz) * bhl + Math.abs(-bfz * ux + bfx * uz) * bhw;
+  return ra + rb - Math.abs(dx * ux + dz * uz);
+}
+
+function satPen(ax, az, afx, afz, ahl, ahw, bx, bz, bfx, bfz, bhl, bhw) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  let best = satAxis(afx, afz, dx, dz, afx, afz, ahl, ahw, bfx, bfz, bhl, bhw);
+  if (best <= 0) {
+    return 0;
+  }
+  let p = satAxis(-afz, afx, dx, dz, afx, afz, ahl, ahw, bfx, bfz, bhl, bhw);
+  if (p < best) {
+    best = p;
+  }
+  if (best <= 0) {
+    return 0;
+  }
+  p = satAxis(bfx, bfz, dx, dz, afx, afz, ahl, ahw, bfx, bfz, bhl, bhw);
+  if (p < best) {
+    best = p;
+  }
+  if (best <= 0) {
+    return 0;
+  }
+  p = satAxis(-bfz, bfx, dx, dz, afx, afz, ahl, ahw, bfx, bfz, bhl, bhw);
+  if (p < best) {
+    best = p;
+  }
+  return best > 0 ? best : 0;
 }
 
 function wrap(a) {
@@ -145,6 +240,18 @@ export function createTraffic(world, net, options = {}) {
   const brakeA = new Uint8Array(CAP);
   const indA = new Int8Array(CAP);
   const visA = new Uint8Array(CAP);
+  const clsA = new Uint8Array(CAP);
+  const aA = new Float32Array(CAP);
+  const s0A = new Float32Array(CAP);
+  const varA = new Uint8Array(CAP);
+  const latA = new Float32Array(CAP);
+  const leanA = new Float32Array(CAP);
+  const stopLaneA = new Int32Array(CAP).fill(-1);
+  const stopSA = new Float32Array(CAP);
+  const doneLaneA = new Int32Array(CAP).fill(-1);
+  const doneSA = new Float32Array(CAP);
+  const dwellA = new Float32Array(CAP);
+  const pullA = new Float32Array(CAP);
   const freeList = new Int32Array(CAP);
   let freeCount = CAP;
   for (let i = 0; i < CAP; i++) {
@@ -173,6 +280,8 @@ export function createTraffic(world, net, options = {}) {
     gatedEntries: 0,
     deadlocks: 0,
     laneChanges: 0,
+    busDwells: 0,
+    busStops: 0,
     lastViolation: -1,
     kinds: null,
     notes: []
@@ -189,15 +298,22 @@ export function createTraffic(world, net, options = {}) {
   let lastRefZ = NaN;
   let needFill = true;
   let lcClock = 0;
-  let night = null;
+  let night = false;
+  let headLevel = 0;
+  let tailLevel = 0;
   let pedSource = null;
   let lineCrossPending = -1;
 
   let playerOn = false;
   let playerX = 0;
   let playerZ = 0;
+  let playerCx = 0;
+  let playerCz = 0;
   let playerH = 0;
   let playerSpeed = 0;
+  let playerAcc = 0;
+  let lcFol = -1;
+  let lcFolS = -Infinity;
   let playerHalfLen = 6;
   let playerHalfWid = 1.3;
   let playerInd = 0;
@@ -215,7 +331,17 @@ export function createTraffic(world, net, options = {}) {
   const transR = new Float32Array(MAX_TRANSIENT);
   let transCount = 0;
   const pedBuf = [];
+  const gridHead = new Int32Array(GRID_BUCKETS).fill(-1);
+  const gridNext = new Int32Array(CAP).fill(-1);
   const nearOut = { lane: null, laneId: -1, s: 0, offset: 0, dist: 0 };
+  const fut1 = new Float64Array(4);
+  const fut2 = new Float64Array(4);
+  const fut3 = new Float64Array(4);
+  const sweepBox = new Float64Array(SWEEP_MAX * 4);
+  const sweepT = new Float32Array(CAP);
+  const sweepRes = new Uint8Array(CAP);
+  const sweepConn = new Int32Array(CAP).fill(-1);
+  const gateWho = new Int16Array(CAP).fill(-1);
   const ptX = { v: 0 };
   const ptZ = { v: 0 };
   let ptH = 0;
@@ -224,7 +350,14 @@ export function createTraffic(world, net, options = {}) {
   let curVel = 0;
   let curT = IDM_T;
   let curA = IDM_A;
+  let curS0 = IDM_S0;
   let inter = 1;
+  let curWhy = 0;
+  let whyBest = 0;
+  let curWho = -1;
+  let whoBest = -1;
+  const whyA = new Uint8Array(CAP);
+  const whoA = new Int16Array(CAP);
 
   const spawnCells = buildSpawnIndex();
 
@@ -243,7 +376,10 @@ export function createTraffic(world, net, options = {}) {
   if (lights.procedural) {
     stats.notes.push('traffic_light: procedural fallback');
   }
-  const kindWeights = kinds.map((k) => k.weight);
+  const kindWeights = new Float32Array(kinds.length);
+  const kindPalette = kinds.map((k) => PALETTES[k.palette] || PALETTES.car);
+  let weightHour = -1;
+  const stopIndex = buildStopIndex();
 
   const frustum = new THREE.Frustum();
   const projScreen = new THREE.Matrix4();
@@ -259,51 +395,114 @@ export function createTraffic(world, net, options = {}) {
   const eWheel = new THREE.Euler(0, 0, 0, 'YXZ');
   const tmpColor = new THREE.Color();
 
+  function instanced(geometry, material, capacity, shadow, group) {
+    const paint = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3);
+    const lamp = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    paint.setUsage(THREE.DynamicDrawUsage);
+    lamp.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('iPaint', paint);
+    geometry.setAttribute('iLamp', lamp);
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = true;
+    mesh.count = 0;
+    mesh.visible = false;
+    group.add(mesh);
+    return { mesh, matrix: mesh.instanceMatrix.array, paint, lamp, n: 0 };
+  }
+
   function createKindMeshes(kind) {
     const group = new THREE.Group();
     group.name = `traffic-${kind.key}`;
     root.add(group);
-    const bodyMatrix = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 16), 16);
-    bodyMatrix.setUsage(THREE.DynamicDrawUsage);
-    const paint = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 3).fill(1), 3);
-    paint.setUsage(THREE.DynamicDrawUsage);
-    const meshes = [];
-    const make = (geometry, material, attr, shadow, capacity = CAP) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-      if (attr) {
-        mesh.instanceMatrix = attr;
-      } else {
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const lod0 = instanced(kind.lod0.body, kind.material, CAP, Q.shadows, group);
+    const split = kind.lod1.body && kind.lod1.body !== kind.lod0.body;
+    const lod1 = split ? instanced(kind.lod1.body, kind.material, CAP, Q.shadows, group) : null;
+    const wheels = kind.lod0.wheelSets.map((set) => {
+      const per = set.wheels.length;
+      const inst = instanced(set.geometry, kind.material, CAP * per, false, group);
+      return { wheels: set.wheels, per, inst };
+    });
+    let glass = null;
+    if (kind.lod0.glass && kind.glassMaterial) {
+      glass = new THREE.InstancedMesh(kind.lod0.glass, kind.glassMaterial, CAP);
+      glass.instanceMatrix = lod0.mesh.instanceMatrix;
+      glass.frustumCulled = false;
+      glass.castShadow = false;
+      glass.receiveShadow = false;
+      glass.renderOrder = 2;
+      glass.count = 0;
+      glass.visible = false;
+      group.add(glass);
+    }
+    return { kind, group, lod0, lod1, wheels, glass, cls: CLS_ID[kind.cls] ?? 0 };
+  }
+
+  function buildStopIndex() {
+    const routes = Array.isArray(world.routes) ? world.routes : world.routes && Array.isArray(world.routes.routes) ? world.routes.routes : [];
+    const byLane = new Map();
+    const hit = { lane: null, laneId: -1, s: 0, offset: 0, dist: 0 };
+    for (const route of routes) {
+      const path = route.path;
+      if (!Array.isArray(path) || path.length < 2 || !Array.isArray(route.stops)) {
+        continue;
       }
-      mesh.frustumCulled = false;
-      mesh.castShadow = shadow;
-      mesh.receiveShadow = true;
-      mesh.count = 0;
-      group.add(mesh);
-      meshes.push(mesh);
-      return mesh;
-    };
-    for (const part of kind.body) {
-      const mesh = make(part.geometry, part.material, bodyMatrix, Q.shadows && part.name !== 'Glass');
-      if (part.paint) {
-        mesh.instanceColor = paint;
+      for (const stop of route.stops) {
+        if (!Number.isFinite(stop.x) || !Number.isFinite(stop.z)) {
+          continue;
+        }
+        let best = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < path.length - 1; i++) {
+          const ax = path[i][0];
+          const az = path[i][1];
+          const bx = path[i + 1][0] - ax;
+          const bz = path[i + 1][1] - az;
+          const l2 = bx * bx + bz * bz || 1;
+          const t = Math.max(0, Math.min(1, ((stop.x - ax) * bx + (stop.z - az) * bz) / l2));
+          const d = (ax + bx * t - stop.x) ** 2 + (az + bz * t - stop.z) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        }
+        const heading = Math.atan2(path[best + 1][0] - path[best][0], -(path[best + 1][1] - path[best][1]));
+        const res = net.nearestLane(stop.x, stop.z, heading, hit, 14);
+        if (!res || !res.lane || res.lane.isConnector || !res.lane.main) {
+          continue;
+        }
+        let L = res.lane;
+        let s = res.s;
+        if (L.siblings && L.siblings.length > 1 && L.index !== 0) {
+          const K = lanes[L.siblings[0]];
+          s = (s * K.length) / (L.length || 1);
+          L = K;
+        }
+        const controlled = L.control !== 'none' || L.rule === 'right';
+        if (s < 16 || L.length - s < 12 || (controlled && L.stopS - s < 22)) {
+          continue;
+        }
+        let list = byLane.get(L.id);
+        if (!list) {
+          list = [];
+          byLane.set(L.id, list);
+        }
+        if (!list.some((v) => Math.abs(v - s) < STOP_MIN_GAP)) {
+          list.push(s);
+        }
       }
     }
-    const wheels = kind.wheelSets.map((set) => {
-      const per = set.wheels.length;
-      const attr = new THREE.InstancedBufferAttribute(new Float32Array(CAP * per * 16), 16);
-      attr.setUsage(THREE.DynamicDrawUsage);
-      const meshesOf = [];
-      for (const part of set.parts) {
-        meshesOf.push(make(part.geometry, part.material, attr, false, CAP * per));
-      }
-      return { wheels: set.wheels, per, attr, meshes: meshesOf };
-    });
-    const lamps = LAMP_ROLES.map((role) => {
-      const lamp = kind.lamps[role];
-      return lamp ? { lit: make(lamp.geometry, lamp.lit, null, false), unlit: make(lamp.geometry, lamp.unlit, null, false), litN: 0, unlitN: 0 } : null;
-    });
-    return { kind, group, bodyMatrix, paint, meshes, wheels, lamps, count: 0 };
+    const out = new Map();
+    let total = 0;
+    for (const [id, list] of byLane) {
+      list.sort((a, b) => a - b);
+      out.set(id, Float32Array.from(list));
+      total += list.length;
+    }
+    stats.busStops = total;
+    return out;
   }
 
   function buildSpawnIndex() {
@@ -426,10 +625,17 @@ export function createTraffic(world, net, options = {}) {
     const term = 1 - r * r;
     if (term < inter) {
       inter = term;
+      whyBest = curWhy;
+      whoBest = curWho;
     }
   }
 
-  function idmAccel(v, vLead, gap, v0, T, a) {
+  let wxSpeed = 1;
+  let wxGap = 1;
+
+  function idmAccel(v, vLead, gap, v0In, TIn, a) {
+    const v0 = v0In * wxSpeed;
+    const T = TIn * wxGap;
     const dv = v - vLead;
     const sStar = IDM_S0 + Math.max(0, v * T + (v * dv) / (2 * Math.sqrt(a * IDM_B)));
     const g = gap > 0.05 ? gap : 0.05;
@@ -437,11 +643,11 @@ export function createTraffic(world, net, options = {}) {
     return a * Math.min(1 - ratio * ratio * ratio * ratio, 1 - (sStar / g) * (sStar / g));
   }
 
-  function clearTime(d, v, bold) {
+  function clearTime(d, v, c) {
     if (d <= 0) {
       return 0;
     }
-    const a = bold ? CLEAR_A_BOLD : CLEAR_A;
+    const a = Math.min(boldA[c] ? CLEAR_A_BOLD : CLEAR_A, aA[c] || CLEAR_A);
     return (-v + Math.sqrt(v * v + 2 * a * d)) / a;
   }
 
@@ -489,11 +695,15 @@ export function createTraffic(world, net, options = {}) {
     if (best < 0) {
       return false;
     }
-    interact(base + bestS - rearA[best] - frontA[c], vA[best], IDM_S0);
+    curWhy = 10;
+    curWho = best;
+    const lc = clsA[best];
+    const s0 = (lc === 4 || lc === 5) && vA[best] < 0.6 ? Math.max(curS0, BUS_STOP_S0) : curS0;
+    interact(base + bestS - rearA[best] - frontA[c], vA[best], s0);
     return true;
   }
 
-  function tailInZone(b, eb) {
+  function tailInZone(b, eb, c, reach) {
     const B = lanes[b];
     const back = eb - B.length;
     if (back <= -6) {
@@ -505,14 +715,14 @@ export function createTraffic(world, net, options = {}) {
     }
     for (let k = 0; k < arr.length; k++) {
       const o = arr[k];
-      if (laneA[o] === B.outLane && sA[o] - rearA[o] < back) {
+      if (o !== c && laneA[o] === B.outLane && sA[o] - rearA[o] < back && !(canPass(c, o, reach))) {
         return true;
       }
     }
     return false;
   }
 
-  function headInZone(b, enter, c) {
+  function headInZone(b, enter, c, reach) {
     const inL = lanes[b].inLane;
     const arr = occ[inL];
     if (!arr) {
@@ -521,7 +731,7 @@ export function createTraffic(world, net, options = {}) {
     const len = lanes[inL].length;
     for (let k = 0; k < arr.length; k++) {
       const o = arr[k];
-      if (o !== c && laneA[o] === inL && sA[o] + frontA[o] - len > enter - 0.3) {
+      if (o !== c && laneA[o] === inL && sA[o] + frontA[o] - len > enter - 0.3 && !(canPass(c, o, reach))) {
         return true;
       }
     }
@@ -534,6 +744,9 @@ export function createTraffic(world, net, options = {}) {
     let blocked = false;
     for (let q = 0; q < conf.length; q += CONFLICT_STRIDE) {
       const b = conf[q];
+      if (b === laneA[c] || inPlan(c, b)) {
+        continue;
+      }
       const type = conf[q + 1];
       const sa = conf[q + 2];
       const sb = conf[q + 3];
@@ -553,7 +766,8 @@ export function createTraffic(world, net, options = {}) {
           if (base + sA[o] <= 0.01) {
             continue;
           }
-          interact(base + sA[o] - rearA[o] - fo, vA[o], IDM_S0);
+          curWhy = 21;
+          interact(base + sA[o] - rearA[o] - fo, vA[o], curS0);
           blocked = true;
         }
         continue;
@@ -568,7 +782,8 @@ export function createTraffic(world, net, options = {}) {
             }
             const dO = sb - sA[o];
             if (dO < dMe - 0.01 || (dO === dMe && o < c)) {
-              interact(dMe - dO - rearA[o] - fo, vA[o], IDM_S0);
+              curWhy = 22;
+              interact(dMe - dO - rearA[o] - fo, vA[o], curS0);
               blocked = true;
             }
           }
@@ -576,21 +791,24 @@ export function createTraffic(world, net, options = {}) {
         if (playerOn && playerConn === b) {
           const dO = sb - playerS;
           if (dO < dMe) {
-            interact(dMe - dO - playerHalfLen - fo, playerSpeed, IDM_S0);
+            curWhy = 23;
+            interact(dMe - dO - playerHalfLen - fo, playerSpeed, Math.max(curS0, PLAYER_S0));
             blocked = true;
           }
         }
         continue;
       }
       const eb = conf[q + 5];
-      const dStop = base + sa - fo - CROSS_GAP;
+      const Ia = lanes[L.inLane];
+      const Ib = lanes[lanes[b].inLane];
+      const dStop = base + sa - fo - CROSS_GAP - (Ia && Ib && Ia !== Ib && Ia.linkId === Ib.linkId && Ia.dir === Ib.dir ? SIBLING_GAP : 0);
       if (dStop < -0.5) {
         continue;
       }
       if (arr) {
         for (let k = 0; k < arr.length; k++) {
           const o = arr[k];
-          if (laneA[o] !== b || sA[o] - rearA[o] > eb) {
+          if (laneA[o] !== b || sA[o] - rearA[o] > eb || heldShort(o, sb) || (canPass(c, o, dStop + lenA[c] + 4))) {
             continue;
           }
           const inside = sA[o] + frontA[o] > sb;
@@ -598,15 +816,19 @@ export function createTraffic(world, net, options = {}) {
           if (!first) {
             continue;
           }
+          curWhy = 24;
+          curWho = o;
           interact(dStop, 0, STOP_S0);
           blocked = true;
           break;
         }
       }
       if (playerOn && playerConn === b && playerS - playerHalfLen < eb) {
+        curWhy = 25;
         interact(dStop, 0, STOP_S0);
         blocked = true;
-      } else if (tailInZone(b, eb) || headInZone(b, sb, c)) {
+      } else if (tailInZone(b, eb, c, dStop + lenA[c] + 4) || headInZone(b, sb, c, dStop + lenA[c] + 4)) {
+        curWhy = 26;
         interact(dStop, 0, STOP_S0);
         blocked = true;
       }
@@ -649,6 +871,7 @@ export function createTraffic(world, net, options = {}) {
           yieldTo = tO < 8 && (tO < tMe || (tO === tMe && o < c));
         }
         if (yieldTo) {
+          curWhy = 41;
           interact(dFront - 0.5, 0, STOP_S0);
           return true;
         }
@@ -675,6 +898,7 @@ export function createTraffic(world, net, options = {}) {
       const band = cr.priority === 'vehicle' ? 2.4 : 4.4;
       const wide = cr.priority === 'vehicle' ? band : 8;
       if (net.crossingOccupied(ci, u - band, u + band) || (dStop < 12 && net.crossingOccupied(ci, u - wide, u + wide))) {
+        curWhy = 40;
         interact(dStop, 0, STOP_S0);
         return true;
       }
@@ -682,50 +906,243 @@ export function createTraffic(world, net, options = {}) {
     return false;
   }
 
-  function exitSpace(c, C) {
-    const out = C.next[0];
-    const need = lenA[c] + 1.2;
-    const arr = occ[out];
+  function slowRear(li, limit) {
+    const arr = occ[li];
+    let best = Infinity;
     if (arr) {
-      let room = Infinity;
-      let who = -1;
       for (let k = 0; k < arr.length; k++) {
         const o = arr[k];
-        const r = carSOn(o, out) - rearA[o];
-        if (r < room) {
-          room = r;
-          who = o;
-        }
-      }
-      if (who >= 0 && room < need && vA[who] < 2.5) {
-        return false;
-      }
-    }
-    const O = lanes[out];
-    if (O.length < need) {
-      for (let i = 0; i < O.next.length; i++) {
-        const nx = occ[O.next[i]];
-        if (!nx) {
+        if (vA[o] >= 2.5) {
           continue;
         }
-        for (let k = 0; k < nx.length; k++) {
-          const o = nx[k];
-          if (laneA[o] === O.next[i] && O.length + sA[o] - rearA[o] < need && vA[o] < 2.5) {
-            return false;
-          }
+        const r = carSOn(o, li) - rearA[o];
+        if (r < best) {
+          best = r;
         }
       }
     }
-    if (playerOn && playerLane === out && playerS - playerHalfLen < need && playerSpeed < 2.5) {
-      return false;
+    if (playerOn && playerSpeed < 2.5 && (playerLane === li || playerConn === li)) {
+      const r = playerS - playerHalfLen;
+      if (r < best) {
+        best = r;
+      }
+    }
+    return best < limit ? best : Infinity;
+  }
+
+  function playerBlockS(li, limit, hw) {
+    const L = lanes[li];
+    pointXZ(L, 0);
+    const reach = limit + playerHalfLen + 8;
+    if ((ptX.v - playerCx) * (ptX.v - playerCx) + (ptZ.v - playerCz) * (ptZ.v - playerCz) > reach * reach) {
+      return Infinity;
+    }
+    const end = limit < L.length ? limit : L.length;
+    for (let s = 0; s <= end; s += PLAYER_STEP) {
+      pointXZ(L, s);
+      const qx = ptX.v - playerCx;
+      const qz = ptZ.v - playerCz;
+      const lf = qx * playerFx + qz * playerFz;
+      const lr = qx * playerRx + qz * playerRz;
+      if (lf < playerHalfLen + 0.3 && lf > -playerHalfLen - 0.3 && lr < playerHalfWid + hw && lr > -playerHalfWid - hw) {
+        return s;
+      }
+    }
+    return Infinity;
+  }
+
+  function hardLine(O) {
+    if (O.isConnector) {
+      return Infinity;
+    }
+    if (O.control === 'signal') {
+      const st = net.signalCode(O.id);
+      if (st === SIGNAL_RED || st === SIGNAL_YELLOW) {
+        return Math.max(0, O.stopS - O.stopBack);
+      }
+      return Infinity;
+    }
+    if (O.control === 'stop') {
+      return Math.max(0, O.stopS - O.stopBack);
+    }
+    return Infinity;
+  }
+
+  function exitSpace(c, C, conn, depth) {
+    const need = lenA[c] + BOX_MARGIN;
+    let idx = -1;
+    for (let q = 0; q < planN[c]; q++) {
+      if (plan[c * PLAN + q] === conn) {
+        idx = q;
+        break;
+      }
+    }
+    idx++;
+    let li = idx > 0 && idx < planN[c] ? plan[c * PLAN + idx] : C.next[0];
+    let room = 0;
+    for (let step = 0; step < depth && li >= 0; step++) {
+      const O = lanes[li];
+      let block = slowRear(li, O.length + 0.01);
+      if (playerOn && (playerSpeed < 2.5 || (playerAcc < -0.4 && playerSpeed * playerSpeed < -50 * playerAcc))) {
+        const pb = playerBlockS(li, O.length, widA[c] * 0.5 + 0.3);
+        if (pb < block) {
+          block = pb;
+        }
+      }
+      const line = hardLine(O);
+      if (line < block) {
+        block = line;
+      }
+      if (block < Infinity) {
+        return room + block >= need;
+      }
+      const gated = !O.isConnector && (O.control !== 'none' || O.rule === 'right');
+      const usable = gated && O.control !== 'signal' ? Math.max(0, O.stopS - O.stopBack) : O.length;
+      if (room + usable >= need) {
+        return true;
+      }
+      room += O.length;
+      idx++;
+      const nx = idx > 0 && idx < planN[c] ? plan[c * PLAN + idx] : O.next.length === 1 ? O.next[0] : -1;
+      if (nx >= 0 && gated && lanes[nx].isConnector) {
+        if (approachBlocked(c, nx)) {
+          return false;
+        }
+        room = -lanes[nx].length;
+      }
+      li = nx;
     }
     return true;
   }
 
+  function approachBlocked(c, conn) {
+    const conf = net.conflictsOf(conn);
+    for (let q = 0; q < conf.length; q += CONFLICT_STRIDE) {
+      const type = conf[q + 1];
+      if (type === CONFLICT_DIVERGE) {
+        continue;
+      }
+      const b = conf[q];
+      if (b === laneA[c] || inPlan(c, b)) {
+        continue;
+      }
+      const clearS = type === CONFLICT_CROSS ? conf[q + 5] : conf[q + 3] + MERGE_CLEAR;
+      const arr = occ[b];
+      if (arr) {
+        for (let m = 0; m < arr.length; m++) {
+          const o = arr[m];
+          if (o !== c && laneA[o] === b && sA[o] - rearA[o] < clearS) {
+            return true;
+          }
+        }
+      }
+      if (conf[q + 4] === 1 && apprV[b] > 0.5 && apprDist[b] / apprV[b] < 4) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function canPass(c, o, reach) {
+    return stuckT[c] > JAM_WAIT && vA[o] < STILL_V && stuckT[o] > PASS_STILL && pathClear(c, o, reach);
+  }
+
+  function pathClear(c, o, dist) {
+    const gxo = Math.sin(headA[o]);
+    const gzo = -Math.cos(headA[o]);
+    const so = (frontA[o] - rearA[o]) * 0.5;
+    const bx = posX[o] + gxo * so;
+    const bz = posZ[o] + gzo * so;
+    const bhl = (frontA[o] + rearA[o]) * 0.5 + PASS_PAD;
+    const bhw = widA[o] * 0.5 + PASS_PAD;
+    const ahl = (frontA[c] + rearA[c]) * 0.5;
+    const ahw = widA[c] * 0.5;
+    const end = Math.min(dist, PASS_MAX);
+    for (let d = 0; d <= end; d += PASS_STEP) {
+      futureBox(c, d, fut1);
+      if (satPen(fut1[0], fut1[1], fut1[2], fut1[3], ahl, ahw, bx, bz, gxo, gzo, bhl, bhw) > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function heldShort(o, sb) {
+    return vA[o] < STILL_V && sA[o] + frontA[o] < sb - FREE_GAP;
+  }
+
+  function boxJunction(C) {
+    if (C.junction < 0) {
+      return false;
+    }
+    const J = junctions[C.junction];
+    return J.degree >= 3 || J.signalId >= 0;
+  }
+
+  function sweepBlocked(c, d0, d1) {
+    let n = 0;
+    for (let d = d0; d <= d1 && n < SWEEP_MAX; d += SWEEP_STEP) {
+      futureBox(c, d, fut1);
+      sweepBox[n * 4] = fut1[0];
+      sweepBox[n * 4 + 1] = fut1[1];
+      sweepBox[n * 4 + 2] = fut1[2];
+      sweepBox[n * 4 + 3] = fut1[3];
+      n++;
+    }
+    const ahl = (frontA[c] + rearA[c]) * 0.5 + BODY_PAD;
+    const ahw = widA[c] * 0.5 + BODY_PAD;
+    const hx = Math.sin(headA[c]);
+    const hz = -Math.cos(headA[c]);
+    const sh = (frontA[c] - rearA[c]) * 0.5;
+    const ax = posX[c] + hx * sh;
+    const az = posZ[c] + hz * sh;
+    const reach = d1 + lenA[c] + 8;
+    const ix = Math.floor(posX[c] / GRID_CELL);
+    const iz = Math.floor(posZ[c] / GRID_CELL);
+    for (let gx = ix - 1; gx <= ix + 1; gx++) {
+      for (let gz = iz - 1; gz <= iz + 1; gz++) {
+        let o = gridHead[bucketOf(gx, gz)];
+        while (o >= 0) {
+          if (o !== c && vA[o] < STILL_V && laneA[o] !== laneA[c] && !inPlan(c, laneA[o]) && Math.abs(posY[o] - posY[c]) < 2.2) {
+            const dx = posX[o] - posX[c];
+            const dz = posZ[o] - posZ[c];
+            if (dx * dx + dz * dz < reach * reach) {
+              const gxo = Math.sin(headA[o]);
+              const gzo = -Math.cos(headA[o]);
+              const so = (frontA[o] - rearA[o]) * 0.5;
+              const bx = posX[o] + gxo * so;
+              const bz = posZ[o] + gzo * so;
+              const bhl = (frontA[o] + rearA[o]) * 0.5 + BODY_PAD;
+              const bhw = widA[o] * 0.5 + BODY_PAD;
+              if (satPen(ax, az, hx, hz, ahl, ahw, bx, bz, gxo, gzo, bhl, bhw) <= 0) {
+                for (let k = 0; k < n; k++) {
+                  if (satPen(sweepBox[k * 4], sweepBox[k * 4 + 1], sweepBox[k * 4 + 2], sweepBox[k * 4 + 3], ahl, ahw, bx, bz, gxo, gzo, bhl, bhw) > 0) {
+                    return true;
+                  }
+                }
+              }
+            }
+          }
+          o = gridNext[o];
+        }
+      }
+    }
+    return false;
+  }
+
   function gateCheck(c, conn, dConn, recheck) {
     const C = lanes[conn];
-    if (C.junction >= 0 && junctions[C.junction].degree >= 3 && !exitSpace(c, C)) {
-      return 1;
+    gateWho[c] = -1;
+    if (boxJunction(C) && !exitSpace(c, C, conn, waitT[c] > BOX_PATIENCE ? 2 : PLAN)) {
+      return 4;
+    }
+    if (time >= sweepT[c] || sweepConn[c] !== conn) {
+      sweepT[c] = time + SWEEP_HOLD;
+      sweepConn[c] = conn;
+      sweepRes[c] = sweepBlocked(c, Math.max(0, dConn - 1), dConn + Math.min(frontA[c] + C.length + rearA[c], SWEEP_REACH)) ? 1 : 0;
+    }
+    if (sweepRes[c]) {
+      return 4;
     }
     const conf = net.conflictsOf(conn);
     const vel = vA[c];
@@ -733,7 +1150,7 @@ export function createTraffic(world, net, options = {}) {
     for (let q = 0; q < conf.length; q += CONFLICT_STRIDE) {
       const b = conf[q];
       const type = conf[q + 1];
-      if (type === CONFLICT_DIVERGE) {
+      if (type === CONFLICT_DIVERGE || b === laneA[c] || inPlan(c, b)) {
         continue;
       }
       const sa = conf[q + 2];
@@ -745,7 +1162,8 @@ export function createTraffic(world, net, options = {}) {
         if (arr) {
           for (let k = 0; k < arr.length; k++) {
             const o = arr[k];
-            if (laneA[o] === b && sA[o] - rearA[o] < clearS) {
+            if (laneA[o] === b && sA[o] - rearA[o] < clearS && !(type === CONFLICT_CROSS && (heldShort(o, sb) || (canPass(c, o, dConn + sa + lenA[c] + 4))))) {
+              gateWho[c] = o;
               return 3;
             }
           }
@@ -753,7 +1171,7 @@ export function createTraffic(world, net, options = {}) {
         if (playerOn && playerConn === b && playerS - playerHalfLen < clearS) {
           return 3;
         }
-        if (type === CONFLICT_CROSS && (tailInZone(b, clearS) || headInZone(b, sb, c))) {
+        if (type === CONFLICT_CROSS && (tailInZone(b, clearS, c, dConn + sa + lenA[c] + 4) || headInZone(b, sb, c, dConn + sa + lenA[c] + 4))) {
           return 3;
         }
       }
@@ -767,7 +1185,7 @@ export function createTraffic(world, net, options = {}) {
       if (apprV[b] > 0.5) {
         const eta = arrival(apprDist[b] + sb, apprV[b], Math.max(apprV[b], lanes[inB].limit));
         const reach = type === CONFLICT_CROSS ? conf[q + 6] : sa;
-        let need = clearTime(dConn + reach + lenA[c] + 0.5, vel, boldA[c] === 1);
+        let need = clearTime(dConn + reach + lenA[c] + 0.5, vel, c);
         if (type === CONFLICT_MERGE && apprV[b] > 5) {
           need += (apprV[b] - 5) * 0.2;
         }
@@ -867,18 +1285,73 @@ export function createTraffic(world, net, options = {}) {
     return holdGate(c, dLine, dt);
   }
 
+  function playerGuard(c) {
+    const dx = playerCx - posX[c];
+    const dz = playerCz - posZ[c];
+    if (dx * dx + dz * dz > GUARD_REACH * GUARD_REACH) {
+      return;
+    }
+    if (playerY === playerY && posY[c] === posY[c] && Math.abs(playerY - posY[c]) > 3) {
+      return;
+    }
+    const h = headA[c];
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const rx = Math.cos(h);
+    const rz = Math.sin(h);
+    const px = posX[c] + fx * frontA[c];
+    const pz = posZ[c] + fz * frontA[c];
+    const look = Math.min(18, 4 + vA[c] * 1.8);
+    const lim = widA[c] * 0.5 + GUARD_SIDE;
+    const back = -(frontA[c] + rearA[c]) * 0.5;
+    let best = Infinity;
+    for (let i = 0; i <= GUARD_SAMPLES + 4; i++) {
+      let u;
+      let w;
+      if (i <= GUARD_SAMPLES) {
+        u = -playerHalfLen + (2 * playerHalfLen * i) / GUARD_SAMPLES;
+        w = playerHalfWid;
+      } else {
+        u = i - GUARD_SAMPLES <= 2 ? playerHalfLen : -playerHalfLen;
+        w = (i - GUARD_SAMPLES) % 2 === 0 ? 0 : playerHalfWid * 0.5;
+      }
+      for (let side = -1; side <= 1; side += 2) {
+        const qx = playerCx + playerFx * u + playerRx * w * side - px;
+        const qz = playerCz + playerFz * u + playerRz * w * side - pz;
+        const along = qx * fx + qz * fz;
+        if (along < back || along > look) {
+          continue;
+        }
+        const lat = qx * rx + qz * rz;
+        if (lat > lim || lat < -lim) {
+          continue;
+        }
+        if (along < best) {
+          best = along;
+        }
+      }
+    }
+    if (best < Infinity) {
+      const cosA = Math.cos(wrap(playerH - h));
+      const along = playerSpeed * cosA;
+      interact(best > 0.4 ? best - 0.4 : 0, along > 0 ? along : 0, 0.8);
+    }
+  }
+
   function playerObstacle(c, look) {
-    const dx = playerX - posX[c];
-    const dz = playerZ - posZ[c];
+    const dx = playerCx - posX[c];
+    const dz = playerCz - posZ[c];
     const reach = look + playerHalfLen + 6;
     if (dx * dx + dz * dz > reach * reach) {
       return;
     }
-    const hw = widA[c] * 0.5 + 0.3;
+    const slow = playerSpeed < 3;
+    const hw = widA[c] * 0.5 + (slow ? PLAYER_SIDE_SLOW : PLAYER_SIDE);
     let li = laneA[c];
     let sOn = sA[c] + frontA[c];
     let k = -1;
     const limit = Math.min(look, Math.sqrt(dx * dx + dz * dz) + playerHalfLen + 4);
+    const lat = latA[c];
     for (let d = 0; d <= limit; d += PLAYER_STEP) {
       let L = lanes[li];
       while (sOn > L.length) {
@@ -891,18 +1364,23 @@ export function createTraffic(world, net, options = {}) {
         L = lanes[li];
       }
       pointXZ(L, sOn);
-      if (lcFrom[c] >= 0 && k < 0) {
-        const off = lcOff[c];
+      const off = (lcFrom[c] >= 0 && k < 0 ? lcOff[c] : 0) + lat;
+      if (off !== 0) {
         ptX.v += Math.cos(ptH) * off;
         ptZ.v += Math.sin(ptH) * off;
       }
-      const qx = ptX.v - playerX;
-      const qz = ptZ.v - playerZ;
+      const qx = ptX.v - playerCx;
+      const qz = ptZ.v - playerCz;
       const lf = qx * playerFx + qz * playerFz;
       const lr = qx * playerRx + qz * playerRz;
-      if (lf < playerHalfLen + 0.2 && lf > -playerHalfLen - 0.2 && lr < playerHalfWid + hw && lr > -playerHalfWid - hw) {
-        const along = playerSpeed * (Math.sin(ptH) * playerFx - Math.cos(ptH) * playerFz);
-        interact(Math.max(0, d - 0.5), along > 0 ? along : 0, IDM_S0 * 0.75);
+      if (lf < playerHalfLen + 0.3 && lf > -playerHalfLen - 0.3 && lr < playerHalfWid + hw && lr > -playerHalfWid - hw) {
+        const cosA = Math.sin(ptH) * playerFx - Math.cos(ptH) * playerFz;
+        const along = playerSpeed * cosA;
+        let gap = d - 0.5;
+        if (cosA > 0.5) {
+          gap = d - (lf + playerHalfLen + 0.3) / cosA;
+        }
+        interact(Math.max(0, gap), along > 0 ? along : 0, playerSpeed < 0.8 ? PLAYER_STOP_S0 : slow ? PLAYER_S0 : Math.max(curS0, PLAYER_S0 * 0.75));
         return;
       }
       if (playerInd < 0 && playerSpeed < 6 && lr > -playerHalfWid - hw - 3.4 && lr < 0 && lf < -1 && lf > -playerHalfLen - 18 && !boldA[c]) {
@@ -949,14 +1427,249 @@ export function createTraffic(world, net, options = {}) {
     }
   }
 
+  function bucketOf(ix, iz) {
+    return ((ix * 73856093) ^ (iz * 19349663)) & (GRID_BUCKETS - 1);
+  }
+
+  function buildGrid() {
+    gridHead.fill(-1);
+    for (let c = 0; c < CAP; c++) {
+      if (!active[c]) {
+        continue;
+      }
+      const b = bucketOf(Math.floor(posX[c] / GRID_CELL), Math.floor(posZ[c] / GRID_CELL));
+      gridNext[c] = gridHead[b];
+      gridHead[b] = c;
+    }
+  }
+
+  function corridorGap(c, o, look) {
+    const h = headA[c];
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const px = posX[c] + fx * frontA[c];
+    const pz = posZ[c] + fz * frontA[c];
+    const ho = headA[o];
+    const ox = Math.sin(ho);
+    const oz = -Math.cos(ho);
+    const ro = widA[o] * 0.5;
+    const dh = Math.abs(wrap(ho - h));
+    const lim = widA[c] * 0.5 + ro + (dh > 2.6 ? 0.05 : 0.3);
+    let best = Infinity;
+    const ahead = vA[o] * 1.2;
+    for (let k = 0; k < 6; k++) {
+      const j = k % 3;
+      const off = (j === 0 ? frontA[o] - ro : j === 1 ? (frontA[o] - rearA[o]) * 0.5 : ro - rearA[o]) + (k > 2 ? ahead : 0);
+      if (k > 2 && ahead < 0.5) {
+        break;
+      }
+      const qx = posX[o] + ox * off - px;
+      const qz = posZ[o] + oz * off - pz;
+      const along = qx * fx + qz * fz;
+      if (along < -1.2 || along > look) {
+        continue;
+      }
+      const lat = qx * Math.cos(h) + qz * Math.sin(h);
+      if (lat > lim || lat < -lim) {
+        continue;
+      }
+      const g = along - ro;
+      if (g < best) {
+        best = g;
+      }
+    }
+    return best;
+  }
+
+  function futureBox(c, d, out) {
+    posePoint(c, afA[c] + d);
+    const fx = ptX.v;
+    const fz = ptZ.v;
+    posePoint(c, -arA[c] + d);
+    const rx = ptX.v;
+    const rz = ptZ.v;
+    let h = Math.atan2(fx - rx, -(fz - rz));
+    if (!Number.isFinite(h) || (fx - rx) * (fx - rx) + (fz - rz) * (fz - rz) < 0.01) {
+      h = headA[c];
+    }
+    const t = arA[c] / (afA[c] + arA[c]);
+    const off = lcOff[c] + latA[c];
+    const hx = Math.sin(h);
+    const hz = -Math.cos(h);
+    const shift = (frontA[c] - rearA[c]) * 0.5;
+    out[0] = rx + (fx - rx) * t + Math.cos(h) * off + hx * shift;
+    out[1] = rz + (fz - rz) * t + Math.sin(h) * off + hz * shift;
+    out[2] = hx;
+    out[3] = hz;
+  }
+
+  function bodyGuard(c) {
+    const v = vA[c];
+    const d1 = 0.4 + v * 0.35;
+    const d2 = 1.2 + v * 0.9;
+    const reach = lenA[c] + d2 + 6;
+    const ix = Math.floor(posX[c] / GRID_CELL);
+    const iz = Math.floor(posZ[c] / GRID_CELL);
+    const ahl = (frontA[c] + rearA[c]) * 0.5 + BODY_PAD;
+    const ahw = widA[c] * 0.5 + BODY_PAD;
+    const hx = Math.sin(headA[c]);
+    const hz = -Math.cos(headA[c]);
+    const shift = (frontA[c] - rearA[c]) * 0.5;
+    const ax = posX[c] + hx * shift;
+    const az = posZ[c] + hz * shift;
+    let ready = false;
+    for (let gx = ix - 1; gx <= ix + 1; gx++) {
+      for (let gz = iz - 1; gz <= iz + 1; gz++) {
+        let o = gridHead[bucketOf(gx, gz)];
+        while (o >= 0) {
+          if (o !== c && Math.abs(posY[o] - posY[c]) < 2.2) {
+            const dx = posX[o] - posX[c];
+            const dz = posZ[o] - posZ[c];
+            const along = vA[o] * Math.cos(wrap(headA[o] - headA[c]));
+            if (dx * dx + dz * dz < reach * reach) {
+              if (!ready) {
+                futureBox(c, d1, fut1);
+                futureBox(c, d2, fut2);
+                ready = true;
+              }
+              const gxo = Math.sin(headA[o]);
+              const gzo = -Math.cos(headA[o]);
+              const so = (frontA[o] - rearA[o]) * 0.5;
+              const bx = posX[o] + gxo * so;
+              const bz = posZ[o] + gzo * so;
+              const bhl = (frontA[o] + rearA[o]) * 0.5 + BODY_PAD;
+              const bhw = widA[o] * 0.5 + BODY_PAD;
+              const p0 = satPen(ax, az, hx, hz, ahl, ahw, bx, bz, gxo, gzo, bhl, bhw);
+              const tau = 1 / (v > 0.5 ? v : 0.5);
+              const vo = vA[o];
+              if (vo > 0.05) {
+                futureBox(o, vo * d1 * tau, fut3);
+              } else {
+                fut3[0] = bx;
+                fut3[1] = bz;
+                fut3[2] = gxo;
+                fut3[3] = gzo;
+              }
+              const p1 = satPen(fut1[0], fut1[1], fut1[2], fut1[3], ahl, ahw, fut3[0], fut3[1], fut3[2], fut3[3], bhl, bhw);
+              curWho = o;
+              if (vo < STILL_V && ((whoA[o] === c && (whyA[o] === 24 || whyA[o] === 26)) || (whyA[o] === 32 && gateWho[o] === c)) && p1 < CYCLE_PEN) {
+                o = gridNext[o];
+                continue;
+              }
+              if (p1 > p0 + 0.005 && p1 > 0.01) {
+                interact(0, along > 0 ? along : 0, 0.2);
+              } else {
+                if (vo > 0.05) {
+                  futureBox(o, vo * d2 * tau, fut3);
+                }
+                const p2 = satPen(fut2[0], fut2[1], fut2[2], fut2[3], ahl, ahw, fut3[0], fut3[1], fut3[2], fut3[3], bhl, bhw);
+                if (p2 > p0 + 0.005 && p2 > 0.01) {
+                  interact(d1, along > 0 ? along : 0, 0.2);
+                }
+              }
+            }
+          }
+          o = gridNext[o];
+        }
+      }
+    }
+  }
+
+  function crossGuard(c) {
+    const v = vA[c];
+    const cConn = lanes[laneA[c]].isConnector;
+    const look = Math.min(14, 4 + v * 1.6);
+    const h = headA[c];
+    const ix = Math.floor(posX[c] / GRID_CELL);
+    const iz = Math.floor(posZ[c] / GRID_CELL);
+    for (let gx = ix - 1; gx <= ix + 1; gx++) {
+      for (let gz = iz - 1; gz <= iz + 1; gz++) {
+        let o = gridHead[bucketOf(gx, gz)];
+        while (o >= 0) {
+          if (o !== c && Math.abs(wrap(headA[o] - h)) > GUARD_DH && Math.abs(posY[o] - posY[c]) < 3 && !(cConn && vA[o] < 0.3 && !lanes[laneA[o]].isConnector)) {
+            const g = corridorGap(c, o, look);
+            if (g < Infinity) {
+              const back = corridorGap(o, c, Math.min(14, 4 + vA[o] * 1.6));
+              if (!(back < Infinity) || g > back || (g === back && c > o)) {
+                const along = vA[o] * Math.cos(wrap(headA[o] - h));
+                curWho = o;
+                interact(g > 0.3 ? g - 0.3 : 0, along > 0 ? along : 0, 0.6);
+              }
+            }
+          }
+          o = gridNext[o];
+        }
+      }
+    }
+  }
+
+  function busStop(c, L, base, dt) {
+    const list = stopIndex.get(L.id);
+    if (!list || (L.siblings && L.siblings.length > 1 && L.index !== 0)) {
+      return false;
+    }
+    const fo = frontA[c];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const d = base + s - fo;
+      if (d < -1.5) {
+        continue;
+      }
+      if (d > STOP_LOOK) {
+        return false;
+      }
+      if (doneLaneA[c] === L.id && Math.abs(doneSA[c] - s) < 1) {
+        continue;
+      }
+      if (stopLaneA[c] !== L.id || Math.abs(stopSA[c] - s) > 1) {
+        const vel = vA[c];
+        const need = (vel * vel) / (2 * Math.max(d, 0.1));
+        let skip = need > 2.6;
+        if (!skip && playerOn) {
+          pointXZ(L, s);
+          const px = ptX.v - playerX;
+          const pz = ptZ.v - playerZ;
+          skip = px * px + pz * pz < STOP_PLAYER_CLEAR * STOP_PLAYER_CLEAR;
+        }
+        if (skip) {
+          doneLaneA[c] = L.id;
+          doneSA[c] = s;
+          continue;
+        }
+        stopLaneA[c] = L.id;
+        stopSA[c] = s;
+        dwellA[c] = 0;
+      }
+      if (d < 1.6 && vA[c] < 0.3) {
+        dwellA[c] += dt;
+        if (dwellA[c] > 8 + ((c * 37) % 13)) {
+          doneLaneA[c] = L.id;
+          doneSA[c] = s;
+          stopLaneA[c] = -1;
+          dwellA[c] = 0;
+          pullA[c] = PULL_OUT;
+          stats.busDwells++;
+          return false;
+        }
+      }
+      interact(d > 0 ? d : 0, 0, STOP_S0);
+      return true;
+    }
+    return false;
+  }
+
   function computeAccel(c, dt) {
     const L0 = lanes[laneA[c]];
     const vel = vA[c];
     const fo = frontA[c];
     curVel = vel;
     curT = TA[c];
-    curA = boldA[c] ? 1.8 : IDM_A;
+    curA = boldA[c] ? Math.max(1.8, aA[c]) : aA[c];
+    curS0 = s0A[c];
     inter = 1;
+    whyBest = 0;
+    whoBest = -1;
+    curWho = -1;
     let v0 = L0.limit * v0fA[c];
     const look = Math.min(LOOK_MAX, Math.max(LOOK_MIN, (vel * vel) / (2 * COMFORT_B) + 30));
     let base = -sA[c];
@@ -966,6 +1679,9 @@ export function createTraffic(world, net, options = {}) {
       const old = lanes[lcFrom[c]];
       const mine = (sA[c] * old.length) / (L0.length || 1);
       leaderOn(c, lcFrom[c], -mine, mine);
+      if (whyBest === 10) {
+        whyBest = 11;
+      }
     }
     for (;;) {
       const L = lanes[li];
@@ -1000,11 +1716,16 @@ export function createTraffic(world, net, options = {}) {
       if (foreignStops(c, L, base, look)) {
         blocked = true;
       }
+      curWhy = 50;
+      if ((clsA[c] === 4 || clsA[c] === 5) && k < 1 && busStop(c, L, base, dt)) {
+        blocked = true;
+      }
       if (!L.isConnector && (L.control !== 'none' || L.rule === 'right')) {
         const dLine = base + L.stopS - fo - L.stopBack;
         if (dLine > -0.6 && dLine < look) {
           const conn = k + 1 < planN[c] ? plan[c * PLAN + k + 1] : -1;
           if (mustStop(c, L, conn, dLine, dt)) {
+            curWhy = L.control === 'signal' && net.signalCode(L.id) === SIGNAL_RED ? 31 : L.control === 'signal' && net.signalCode(L.id) === SIGNAL_YELLOW ? 33 : 32;
             interact(dLine, 0, STOP_S0);
             blocked = true;
           } else if (L.stopBack > 0 && dLine < 0.8) {
@@ -1021,16 +1742,30 @@ export function createTraffic(world, net, options = {}) {
         break;
       }
       k++;
+      if (k >= planN[c] && planN[c] < PLAN) {
+        refillPlan(c);
+      }
       if (k >= planN[c]) {
+        curWhy = 90;
         interact(base - fo - 0.5, 0, STOP_S0);
         break;
       }
       li = plan[c * PLAN + k];
     }
     if (playerOn) {
+      curWhy = 60;
       playerObstacle(c, look);
+      curWhy = 61;
+      playerGuard(c);
     }
+    curWhy = 70;
+    crossGuard(c);
+    curWhy = 71;
+    bodyGuard(c);
+    curWhy = 80;
     transientObstacles(c, look);
+    whyA[c] = inter < 0.999 ? whyBest : 0;
+    whoA[c] = inter < 0.999 ? whoBest : -1;
     const ratio = vel / Math.max(v0, 0.1);
     let free = 1 - ratio * ratio * ratio * ratio;
     if (free < -1.6) {
@@ -1053,7 +1788,7 @@ export function createTraffic(world, net, options = {}) {
       const next = lanes[last].next;
       let choice = -1;
       if (next.length === 1) {
-        choice = lanes[next[0]].main ? next[0] : -1;
+        choice = lanes[next[0]].main || !lanes[last].main ? next[0] : -1;
       } else if (next.length > 1) {
         let total = 0;
         for (let i = 0; i < next.length; i++) {
@@ -1083,6 +1818,8 @@ export function createTraffic(world, net, options = {}) {
               }
             }
           }
+        } else if (!lanes[last].main) {
+          choice = next[Math.floor(rng() * next.length) % next.length];
         }
       }
       if (choice < 0) {
@@ -1151,7 +1888,8 @@ export function createTraffic(world, net, options = {}) {
         const li = plan[c * PLAN + k];
         const Lk = lanes[li];
         if (Lk.isConnector) {
-          const dLine = k === 0 && !L.isConnector ? L.stopS - sA[c] - frontA[c] : Infinity;
+          const Lp = k === 1 && L.isConnector ? lanes[plan[c * PLAN]] : null;
+          const dLine = k === 0 && !L.isConnector ? L.stopS - sA[c] - frontA[c] : Lp && Lp.internal ? L.length - sA[c] - frontA[c] + Lp.stopS - Lp.stopBack : Infinity;
           const committed = k === 0 && (yellowLane[c] === L.id || dLine < 0 || (dLine < 40 && (vel * vel) / (2 * Math.max(dLine, 0.1)) > 4.5));
           registerApproach(li, c, d, vel, dLine, committed);
         }
@@ -1332,6 +2070,20 @@ export function createTraffic(world, net, options = {}) {
     }
   }
 
+  function scanFollower(li, base) {
+    const arr = occ[li];
+    if (!arr) {
+      return;
+    }
+    for (let q = 0; q < arr.length; q++) {
+      const o = arr[q];
+      if (laneA[o] === li && base + sA[o] > lcFolS) {
+        lcFolS = base + sA[o];
+        lcFol = o;
+      }
+    }
+  }
+
   function considerLaneChange(c) {
     if (lcFrom[c] >= 0 || lcCool[c] > 0) {
       return;
@@ -1347,12 +2099,17 @@ export function createTraffic(world, net, options = {}) {
     const vel = vA[c];
     const aCur = accA[c];
     const v0 = L.limit * v0fA[c];
-    if (!(aCur < 0.3 && vel < v0 * 0.75)) {
+    const cls = clsA[c];
+    const keepRight = cls >= 3 && cls <= 5 && L.index > 0 && pullA[c] <= 0;
+    if (!keepRight && !(aCur < 0.3 && vel < v0 * 0.75)) {
       return;
     }
-    const a = boldA[c] ? 1.8 : IDM_A;
+    const a = boldA[c] ? Math.max(1.8, aA[c]) : aA[c];
     for (let side = 0; side < 2; side++) {
-      const dir = (side === 0) === ((c & 1) === 0) ? 1 : -1;
+      const dir = keepRight ? (side === 0 ? -1 : 1) : (side === 0) === ((c & 1) === 0) ? 1 : -1;
+      if (keepRight && dir > 0 && !(aCur < 0.3 && vel < v0 * 0.45)) {
+        continue;
+      }
       const ti = L.index + dir;
       if (ti < 0 || ti >= L.siblings.length) {
         continue;
@@ -1381,19 +2138,37 @@ export function createTraffic(world, net, options = {}) {
           }
         }
       }
+      if (fol < 0) {
+        lcFol = -1;
+        lcFolS = -Infinity;
+        for (let i = 0; i < T.prev.length; i++) {
+          const p1 = T.prev[i];
+          const P1 = lanes[p1];
+          scanFollower(p1, -P1.length);
+          for (let j = 0; j < P1.prev.length; j++) {
+            const p2 = P1.prev[j];
+            scanFollower(p2, -P1.length - lanes[p2].length);
+          }
+        }
+        fol = lcFol;
+        folS = lcFolS;
+      }
       const gapF = lead >= 0 ? leadS - rearA[lead] - sT - frontA[c] : Infinity;
       const gapB = fol >= 0 ? sT - rearA[c] - folS - frontA[fol] : Infinity;
       if (gapF < 5 + vel * 0.8 || gapB < 4 + (fol >= 0 ? vA[fol] * 1.0 : 0)) {
         continue;
       }
-      if (fol >= 0 && idmAccel(vA[fol], vel, gapB, lanes[laneA[fol]].limit * v0fA[fol], TA[fol], IDM_A) < -2.2) {
+      if (fol >= 0 && idmAccel(vA[fol], vel, gapB, lanes[laneA[fol]].limit * v0fA[fol], TA[fol], aA[fol]) < -2.2) {
         continue;
       }
       if (playerOn && playerLane === T.id && playerS > sT - 20 && playerS < sT + 40) {
         continue;
       }
-      const aNew = lead >= 0 ? idmAccel(vel, vA[lead], gapF, v0, TA[c], a) : a * (1 - Math.pow(vel / Math.max(v0, 0.1), 4));
-      if (aNew - aCur < 0.6) {
+      if (playerOn && playerSpeed < 3 && (posX[c] - playerX) ** 2 + (posZ[c] - playerZ) ** 2 < (playerHalfLen + 28) ** 2 && (playerInd < 0 || stuckT[c] < PASS_WAIT || playerLane === T.id)) {
+        continue;
+      }
+      const aNew = lead >= 0 ? idmAccel(vel, vA[lead], gapF, v0, TA[c], a) : a * (1 - Math.pow(vel / Math.max(v0 * wxSpeed, 0.1), 4));
+      if (aNew - aCur < (keepRight && dir < 0 ? -0.3 : 0.6)) {
         continue;
       }
       lcFrom[c] = L.id;
@@ -1415,7 +2190,37 @@ export function createTraffic(world, net, options = {}) {
     }
   }
 
+  function refreshWeights() {
+    const hours = world.clock && typeof world.clock.hours === 'number' ? world.clock.hours : 13;
+    const hk = Math.floor(hours * 4);
+    if (hk === weightHour) {
+      return;
+    }
+    weightHour = hk;
+    const late = hours >= 23 || hours < 6;
+    const evening = hours >= 17.5 && hours < 23;
+    const lunch = hours >= 11.5 && hours < 14.5;
+    const work = hours >= 7 && hours < 18;
+    for (let i = 0; i < kinds.length; i++) {
+      const cls = CLS_ID[kinds[i].cls] ?? 0;
+      let w = kinds[i].weight;
+      if (cls === 6) {
+        w *= evening ? 2.4 : lunch ? 1.6 : late ? 0.7 : 1;
+      } else if (cls === 4 || cls === 5) {
+        w *= late ? 0.12 : 1;
+      } else if (cls === 3) {
+        w *= work ? 1.2 : late ? 0.5 : 0.7;
+      } else if (cls === 2) {
+        w *= work ? 1.15 : 0.6;
+      } else if (cls === 1) {
+        w *= late || evening ? 1.6 : 1;
+      }
+      kindWeights[i] = w;
+    }
+  }
+
   function kindPick() {
+    refreshWeights();
     let total = 0;
     for (const w of kindWeights) {
       total += w;
@@ -1437,6 +2242,48 @@ export function createTraffic(world, net, options = {}) {
     sphere.center.set(x, y, z);
     sphere.radius = r;
     return frustum.intersectsSphere(sphere);
+  }
+
+  function carsBehind(L, dist, limit, depth) {
+    if (dist >= limit || depth <= 0) {
+      return false;
+    }
+    for (let i = 0; i < L.prev.length; i++) {
+      const P = lanes[L.prev[i]];
+      const arr = occ[P.id];
+      if (arr) {
+        for (let q = 0; q < arr.length; q++) {
+          if (dist + P.length - carSOn(arr[q], P.id) < limit) {
+            return true;
+          }
+        }
+      }
+      if (carsBehind(P, dist + P.length, limit, depth - 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function carsAhead(L, dist, limit, depth) {
+    if (dist >= limit || depth <= 0) {
+      return false;
+    }
+    for (let i = 0; i < L.next.length; i++) {
+      const N = lanes[L.next[i]];
+      const arr = occ[N.id];
+      if (arr) {
+        for (let q = 0; q < arr.length; q++) {
+          if (dist + carSOn(arr[q], N.id) < limit) {
+            return true;
+          }
+        }
+      }
+      if (carsAhead(N, dist + N.length, limit, depth - 1)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function trySpawn(initial) {
@@ -1495,20 +2342,30 @@ export function createTraffic(world, net, options = {}) {
         }
       }
     }
-    if (s < SPAWN_CLEAR) {
-      for (let i = 0; i < L.prev.length; i++) {
-        const pa = occ[L.prev[i]];
-        if (pa && pa.length) {
-          return false;
-        }
-      }
+    if (carsBehind(L, s, SPAWN_BACK, 3) || carsAhead(L, L.length - s, SPAWN_CLEAR, 2)) {
+      return false;
+    }
+    const kind = kindPick();
+    const cls = render[kind].cls;
+    if ((cls === 3 || cls === 4) && L.siblings && L.siblings.length > 2 && L.index === L.siblings.length - 1) {
+      return false;
     }
     const c = freeList[--freeCount];
-    const kind = kindPick();
+    const P = CLS_PARAMS[cls];
     const dims = kinds[kind].dims;
     active[c] = 1;
     activeCount++;
     kindA[c] = kind;
+    clsA[c] = cls;
+    aA[c] = P.a * (0.92 + rng() * 0.16);
+    s0A[c] = P.s0;
+    varA[c] = Math.floor(rng() * 8);
+    latA[c] = 0;
+    leanA[c] = 0;
+    stopLaneA[c] = -1;
+    doneLaneA[c] = -1;
+    dwellA[c] = 0;
+    pullA[c] = 0;
     lenA[c] = dims.length;
     widA[c] = dims.width;
     frontA[c] = dims.front;
@@ -1517,9 +2374,9 @@ export function createTraffic(world, net, options = {}) {
     afA[c] = dims.axleF > 0.3 ? dims.axleF : dims.wheelbase * 0.5;
     arA[c] = dims.axleR > 0.3 ? dims.axleR : dims.wheelbase * 0.5;
     wrA[c] = dims.wheelR;
-    boldA[c] = rng() < 0.12 ? 1 : 0;
-    v0fA[c] = 0.85 + rng() * 0.2;
-    TA[c] = boldA[c] ? 1.0 + rng() * 0.2 : 1.25 + rng() * 0.35;
+    boldA[c] = rng() < P.bold ? 1 : 0;
+    v0fA[c] = P.v0 + rng() * (P.v1 - P.v0);
+    TA[c] = boldA[c] ? Math.max(0.9, P.t0 - 0.25) + rng() * 0.2 : P.t0 + rng() * (P.t1 - P.t0);
     marginA[c] = boldA[c] ? 0.9 : 1.5 + rng() * 0.5;
     waitLimA[c] = 5 + rng() * 3;
     laneA[c] = li;
@@ -1541,8 +2398,7 @@ export function createTraffic(world, net, options = {}) {
     accA[c] = 0;
     spinA[c] = rng() * 6;
     steerA[c] = 0;
-    const hex = kinds[kind].key === 'car_sedan_old' ? pickWeighted(OLD_PALETTE, rng()) : pickWeighted(PALETTE, rng());
-    tmpColor.setHex(hex);
+    tmpColor.setHex(pickWeighted(kindPalette[kind], rng()));
     colR[c] = tmpColor.r;
     colG[c] = tmpColor.g;
     colB[c] = tmpColor.b;
@@ -1643,6 +2499,16 @@ export function createTraffic(world, net, options = {}) {
     return n;
   }
 
+  function camFar(c) {
+    const cam = world.camera;
+    if (!cam) {
+      return true;
+    }
+    const dx = posX[c] - cam.position.x;
+    const dz = posZ[c] - cam.position.z;
+    return dx * dx + dz * dz > STUCK_FAR * STUCK_FAR;
+  }
+
   function managePopulation(dt) {
     const r2 = DESPAWN * DESPAWN;
     for (let c = 0; c < CAP; c++) {
@@ -1653,10 +2519,10 @@ export function createTraffic(world, net, options = {}) {
       const dz = posZ[c] - refZ;
       if (dx * dx + dz * dz > r2) {
         despawn(c);
-      } else if (stuckT[c] > STUCK_LIMIT && !visA[c] && dx * dx + dz * dz > 60 * 60) {
+      } else if (stuckT[c] > STUCK_LIMIT && dx * dx + dz * dz > 60 * 60 && (!visA[c] || camFar(c))) {
         despawn(c);
         stats.stuckRemoved++;
-      } else if (stuckT[c] > STUCK_LIMIT && playerOn && blocksPlayer(c) && (!visA[c] || stuckT[c] > STUCK_LIMIT * 2)) {
+      } else if (stuckT[c] > STUCK_LIMIT && playerOn && blocksPlayer(c) && !visA[c]) {
         despawn(c);
         stats.stuckRemoved++;
       }
@@ -1699,13 +2565,18 @@ export function createTraffic(world, net, options = {}) {
     }
   }
 
-  function readPlayer(player) {
+  function readPlayer(player, dt) {
     if (player && Number.isFinite(player.x) && Number.isFinite(player.z)) {
       playerOn = (player.length || 0) > 0;
       playerX = player.x;
       playerZ = player.z;
       playerH = Number.isFinite(player.heading) ? player.heading : 0;
-      playerSpeed = Math.abs(player.speed || 0);
+      const sp = Math.abs(player.speed || 0);
+      if (dt > 0 && Number.isFinite(sp)) {
+        const acc = (sp - playerSpeed) / dt;
+        playerAcc += ((acc > 6 ? 6 : acc < -9 ? -9 : acc) - playerAcc) * Math.min(1, dt * 3);
+      }
+      playerSpeed = sp;
       playerHalfLen = (player.length || 12) * 0.5;
       playerHalfWid = (player.width || 2.55) * 0.5;
       playerInd = player.indicator || 0;
@@ -1713,6 +2584,8 @@ export function createTraffic(world, net, options = {}) {
       playerFz = -Math.cos(playerH);
       playerRx = Math.cos(playerH);
       playerRz = Math.sin(playerH);
+      playerCx = Number.isFinite(player.cx) ? player.cx : playerX;
+      playerCz = Number.isFinite(player.cz) ? player.cz : playerZ;
       refX = playerX;
       refZ = playerZ;
     } else {
@@ -1820,7 +2693,18 @@ export function createTraffic(world, net, options = {}) {
       const t = arA[c] / (afA[c] + arA[c]);
       let x = rx + (fx - rx) * t;
       let z = rz + (fz - rz) * t;
-      const off = lcOff[c];
+      const Lc = lanes[laneA[c]];
+      if (clsA[c] === 6) {
+        const want = Lc.isConnector ? 0.25 : Math.min(RIDER_SHIFT, Math.max(0, (Lc.width || 3.2) * 0.5 - 1));
+        const stepLat = dt * 0.7;
+        latA[c] = Math.abs(want - latA[c]) <= stepLat ? want : latA[c] + Math.sign(want - latA[c]) * stepLat;
+      } else {
+        const lw = Lc.width || 3.2;
+        const want = Lc.isConnector ? 0 : lw >= widA[c] + NARROW_GAP * 2 ? (lw > WIDE_LANE ? Math.min(WIDE_SHIFT, (lw - widA[c]) * 0.5 - WIDE_EDGE) : 0) : Math.min(NARROW_SHIFT, (widA[c] - lw) * 0.5 + NARROW_GAP);
+        const stepLat = dt * 0.5;
+        latA[c] = Math.abs(want - latA[c]) <= stepLat ? want : latA[c] + Math.sign(want - latA[c]) * stepLat;
+      }
+      const off = lcOff[c] + latA[c];
       if (off !== 0) {
         x += Math.cos(heading) * off;
         z += Math.sin(heading) * off;
@@ -1835,6 +2719,14 @@ export function createTraffic(world, net, options = {}) {
         const clamped = target > 0.6 ? 0.6 : target < -0.6 ? -0.6 : target;
         steerA[c] += (clamped - steerA[c]) * Math.min(1, dt * 6);
         spinA[c] = (spinA[c] + dist / wrA[c]) % (Math.PI * 2);
+        if (clsA[c] === 6) {
+          const v = vA[c];
+          let lean = -Math.atan((v * v * curvature) / 9.81);
+          lean = lean > LEAN_MAX ? LEAN_MAX : lean < -LEAN_MAX ? -LEAN_MAX : lean;
+          leanA[c] += (lean - leanA[c]) * Math.min(1, dt * 4);
+        }
+      } else if (clsA[c] === 6) {
+        leanA[c] *= Math.max(0, 1 - dt * 3);
       }
       headA[c] = heading;
       posX[c] = x;
@@ -1844,9 +2736,16 @@ export function createTraffic(world, net, options = {}) {
       pitchA[c] = Number.isFinite(fy) && Number.isFinite(ry) ? Math.atan2(fy - ry, wbA[c] || 2.6) : 0;
       brakeA[c] = accA[c] < -0.45 || vA[c] < 0.15 ? 1 : 0;
       let ind = 0;
+      if (pullA[c] > 0) {
+        pullA[c] -= dt;
+      }
       if (lcTimer[c] > 0) {
         lcTimer[c] -= dt;
         ind = lcDir[c];
+      } else if (pullA[c] > 0) {
+        ind = -1;
+      } else if (stopLaneA[c] === laneA[c] && stopSA[c] - sA[c] < 55) {
+        ind = 1;
       } else {
         const L = lanes[laneA[c]];
         const d = L.isConnector ? 0 : L.length - sA[c];
@@ -1867,36 +2766,49 @@ export function createTraffic(world, net, options = {}) {
 
   function updateNight() {
     const hours = world.clock && typeof world.clock.hours === 'number' ? world.clock.hours : 13;
-    const isNight = hours >= NIGHT_START || hours < NIGHT_END;
-    if (isNight === night) {
-      return;
-    }
-    night = isNight;
-    for (const kind of kinds) {
-      for (const m of kind.headMaterials) {
-        m.emissiveIntensity = isNight ? 2.4 : 0.15;
-      }
-      for (const m of kind.tailMaterials) {
-        m.emissiveIntensity = isNight ? 1.4 : 0;
-      }
+    night = hours >= NIGHT_START || hours < NIGHT_END;
+    const dusk = !night && (hours >= NIGHT_START - 1.4 || hours < NIGHT_END + 0.6);
+    headLevel = night ? 1.8 : dusk ? 0.9 : 0;
+    tailLevel = night ? 1.0 : dusk ? 0.55 : 0;
+  }
+
+  function writeSlot(inst, slot, c, ind) {
+    mCar.toArray(inst.matrix, slot * 16);
+    const p = inst.paint.array;
+    p[slot * 3] = colR[c];
+    p[slot * 3 + 1] = colG[c];
+    p[slot * 3 + 2] = colB[c];
+    const l = inst.lamp.array;
+    const moving = clsA[c] === 6 || clsA[c] >= 3 ? 1 : 0;
+    l[slot * 4] = headLevel > 0 ? headLevel : moving * 0.25;
+    l[slot * 4 + 1] = tailLevel;
+    l[slot * 4 + 2] = brakeA[c] ? 2.6 : 0;
+    l[slot * 4 + 3] = ind + varA[c] * 4;
+  }
+
+  function finishInst(inst, count) {
+    inst.mesh.count = count;
+    inst.mesh.visible = count > 0;
+    if (count > 0) {
+      inst.mesh.instanceMatrix.needsUpdate = true;
+      inst.paint.needsUpdate = true;
+      inst.lamp.needsUpdate = true;
     }
   }
 
   function renderCars() {
     const cam = world.camera;
     const cx = cam ? cam.position.x : refX;
+    const cy = cam ? cam.position.y : 0;
     const cz = cam ? cam.position.z : refZ;
     const maxD2 = Q.render * Q.render;
+    const lodD2 = Q.lod * Q.lod;
     const blinkOn = (time * BLINK) % 1 < 0.5;
     for (let k = 0; k < render.length; k++) {
       const r = render[k];
-      r.count = 0;
-      for (let q = 0; q < r.lamps.length; q++) {
-        const l = r.lamps[q];
-        if (l) {
-          l.litN = 0;
-          l.unlitN = 0;
-        }
+      r.lod0.n = 0;
+      if (r.lod1) {
+        r.lod1.n = 0;
       }
     }
     for (let c = 0; c < CAP; c++) {
@@ -1906,10 +2818,11 @@ export function createTraffic(world, net, options = {}) {
       }
       const dx = posX[c] - cx;
       const dz = posZ[c] - cz;
-      if (dx * dx + dz * dz > maxD2) {
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxD2) {
         continue;
       }
-      if (haveFrustum && !visibleAt(posX[c], posY[c] + 0.8, posZ[c], lenA[c] * 0.6)) {
+      if (haveFrustum && !visibleAt(posX[c], posY[c] + 1, posZ[c], lenA[c] * 0.6 + 0.5)) {
         continue;
       }
       if (!Number.isFinite(posY[c])) {
@@ -1917,66 +2830,51 @@ export function createTraffic(world, net, options = {}) {
       }
       visA[c] = 1;
       const r = render[kindA[c]];
-      const slot = r.count++;
+      const dy = posY[c] - cy;
+      const near = !r.lod1 || d2 + dy * dy < lodD2;
       vPos.set(posX[c], posY[c], posZ[c]);
-      eRot.set(pitchA[c], -headA[c], 0, 'YXZ');
+      eRot.set(pitchA[c], -headA[c], leanA[c], 'YXZ');
       qRot.setFromEuler(eRot);
       mCar.compose(vPos, qRot, vScale);
-      mCar.toArray(r.bodyMatrix.array, slot * 16);
-      r.paint.array[slot * 3] = colR[c];
-      r.paint.array[slot * 3 + 1] = colG[c];
-      r.paint.array[slot * 3 + 2] = colB[c];
+      const ind = blinkOn ? (indA[c] < 0 ? 1 : indA[c] > 0 ? 2 : 0) : 0;
+      if (!near) {
+        writeSlot(r.lod1, r.lod1.n++, c, ind);
+        continue;
+      }
+      const slot = r.lod0.n++;
+      writeSlot(r.lod0, slot, c, ind);
       for (let w = 0; w < r.wheels.length; w++) {
         const entry = r.wheels[w];
+        const arr = entry.inst.matrix;
         for (let q = 0; q < entry.per; q++) {
           const wheel = entry.wheels[q];
-          eWheel.set(-spinA[c], wheel.front ? steerA[c] : 0, 0, 'YXZ');
+          const steer = wheel.front ? steerA[c] : 0;
+          eWheel.set(wheel.flip ? spinA[c] : -spinA[c], wheel.flip ? Math.PI + steer : steer, 0, 'YXZ');
           mWheel.makeRotationFromEuler(eWheel);
           mWheel.elements[12] = wheel.x;
           mWheel.elements[13] = wheel.y;
           mWheel.elements[14] = wheel.z;
           mOut.multiplyMatrices(mCar, mWheel);
-          mOut.toArray(entry.attr.array, (slot * entry.per + q) * 16);
-        }
-      }
-      const ind = indA[c];
-      for (let q = 0; q < r.lamps.length; q++) {
-        const l = r.lamps[q];
-        if (!l) {
-          continue;
-        }
-        const on = q === 0 ? brakeA[c] === 1 : blinkOn && (q === 1 ? ind < 0 : ind > 0);
-        if (on) {
-          mCar.toArray(l.lit.instanceMatrix.array, l.litN++ * 16);
-        } else {
-          mCar.toArray(l.unlit.instanceMatrix.array, l.unlitN++ * 16);
+          mOut.toArray(arr, (slot * entry.per + q) * 16);
         }
       }
     }
     for (const r of render) {
-      const n = r.count;
-      for (const mesh of r.meshes) {
-        mesh.visible = n > 0;
-        mesh.count = n;
+      const n0 = r.lod0.n;
+      finishInst(r.lod0, n0);
+      if (r.glass) {
+        r.glass.count = n0;
+        r.glass.visible = n0 > 0;
       }
-      r.bodyMatrix.needsUpdate = true;
-      r.paint.needsUpdate = true;
+      if (r.lod1) {
+        finishInst(r.lod1, r.lod1.n);
+      }
       for (const entry of r.wheels) {
-        entry.attr.needsUpdate = true;
-        for (const mesh of entry.meshes) {
-          mesh.count = n * entry.per;
+        entry.inst.mesh.count = n0 * entry.per;
+        entry.inst.mesh.visible = n0 > 0;
+        if (n0 > 0) {
+          entry.inst.mesh.instanceMatrix.needsUpdate = true;
         }
-      }
-      for (const l of r.lamps) {
-        if (!l) {
-          continue;
-        }
-        l.lit.count = l.litN;
-        l.unlit.count = l.unlitN;
-        l.lit.visible = l.litN > 0;
-        l.unlit.visible = l.unlitN > 0;
-        l.lit.instanceMatrix.needsUpdate = true;
-        l.unlit.instanceMatrix.needsUpdate = true;
       }
     }
   }
@@ -1992,7 +2890,7 @@ export function createTraffic(world, net, options = {}) {
       net.update(dt);
     }
     lastNetUpdates = net.updates;
-    readPlayer(player);
+    readPlayer(player, dt);
     if (lastRefX === lastRefX && (refX - lastRefX) ** 2 + (refZ - lastRefZ) ** 2 > TELEPORT * TELEPORT) {
       clearAll();
       needFill = true;
@@ -2012,6 +2910,7 @@ export function createTraffic(world, net, options = {}) {
         time += h;
         step++;
         registerApproaches();
+        buildGrid();
         for (let c = 0; c < CAP; c++) {
           if (active[c]) {
             computeAccel(c, h);
@@ -2071,7 +2970,7 @@ export function createTraffic(world, net, options = {}) {
         if (n >= MAX_OBSTACLES) {
           break;
         }
-        o = { x: 0, z: 0, y: 0, heading: 0, length: 0, width: 0, speed: 0, id: -1 };
+        o = { x: 0, z: 0, y: 0, heading: 0, length: 0, width: 0, speed: 0, radius: 0, kind: 'car', id: -1, cutIn: false };
         out[n] = o;
       }
       o.x = ox;
@@ -2081,7 +2980,10 @@ export function createTraffic(world, net, options = {}) {
       o.length = lenA[c];
       o.width = widA[c];
       o.speed = vA[c];
+      o.radius = 0.5 * Math.sqrt(lenA[c] * lenA[c] + widA[c] * widA[c]);
+      o.kind = CLS_NAMES[clsA[c]];
       o.id = c;
+      o.cutIn = lcFrom[c] >= 0 || lcTimer[c] > 0;
       n++;
     }
     return n;
@@ -2159,8 +3061,15 @@ export function createTraffic(world, net, options = {}) {
     clearAll();
     lights.dispose();
     for (const r of render) {
-      for (const mesh of r.meshes) {
-        mesh.dispose();
+      r.lod0.mesh.dispose();
+      if (r.glass) {
+        r.glass.dispose();
+      }
+      if (r.lod1) {
+        r.lod1.mesh.dispose();
+      }
+      for (const entry of r.wheels) {
+        entry.inst.mesh.dispose();
       }
     }
     disposeKinds(kinds);
@@ -2169,13 +3078,20 @@ export function createTraffic(world, net, options = {}) {
     }
   }
 
-  return {
+  const api = {
     update,
     setDensity,
     count() {
       return activeCount;
     },
     obstacles,
+    yieldsToPlayer(id) {
+      if (!(id >= 0 && id < CAP) || !active[id]) {
+        return false;
+      }
+      const w = whyA[id];
+      return w === 23 || w === 25 || w === 60 || w === 61;
+    },
     dispose,
     snapshot,
     addObstacle,
@@ -2185,12 +3101,21 @@ export function createTraffic(world, net, options = {}) {
     setPedestrianSource(src) {
       pedSource = src || null;
     },
+    setWeather(f) {
+      if (f && Number.isFinite(f.speed) && Number.isFinite(f.gap)) {
+        wxSpeed = Math.min(1, Math.max(0.5, f.speed));
+        wxGap = Math.min(2, Math.max(1, f.gap));
+      }
+    },
     stats,
     lights,
     root,
     get target() {
       return targetCount();
     },
-    debug: { active, laneA, sA, vA, accA, posX, posZ, posY, headA, lenA, widA, frontA, rearA, kindA, planN, plan, waitT, stuckT, lcFrom, visA, gateConn, gateRes, enterT, apprDist, apprV, apprWait }
+    kindNames: CLS_NAMES,
+    debug: { net, kinds, whyA, whoA, prevLane, lcOff, lcTimer, gateResA: gateRes, tokenOwner, active, laneA, sA, vA, accA, posX, posZ, posY, headA, lenA, widA, frontA, rearA, kindA, clsA, latA, leanA, stopLaneA, dwellA, planN, plan, waitT, stuckT, lcFrom, visA, gateConn, gateRes, enterT, apprDist, apprV, apprWait }
   };
+  root.userData.api = api;
+  return api;
 }

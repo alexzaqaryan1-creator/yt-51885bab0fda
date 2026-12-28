@@ -24,13 +24,16 @@ const CONTROLS = [
   [['Q', 'E'], 'ctl.indicators'],
   [['F'], 'ctl.hazard'],
   [['L'], 'ctl.lights'],
+  [['J'], 'ctl.ac'],
+  [['U'], 'ctl.windows'],
+  [['1', '2', '3'], 'ctl.answer'],
   [['Shift'], 'ctl.fine'],
   [['C'], 'ctl.camera'],
   [['V'], 'ctl.resetLook'],
   [['K'], 'ctl.autopilot'],
   [['Esc'], 'ctl.pause']
 ];
-const CREDITS = ['Map data © OpenStreetMap contributors (ODbL)', 'Terrain: AWS Terrain Tiles (Mapzen, SRTM)'];
+const CREDITS = ['Map data © OpenStreetMap contributors (ODbL)', 'Terrain: AWS Terrain Tiles (Mapzen, SRTM)', 'People: Microsoft Rocketbox Avatar Library (MIT)', 'Asphalt: Poly Haven (CC0)'];
 const BUS_CAPACITY = 105;
 
 const TIME_ICONS = {

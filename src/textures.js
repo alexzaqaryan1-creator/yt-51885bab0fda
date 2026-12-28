@@ -1,5 +1,6 @@
-import { ClampToEdgeWrapping, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType } from 'three';
+import { ClampToEdgeWrapping, DataTexture, ImageLoader, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, Texture, UnsignedByteType } from 'three';
 import { createRng, hashUnit, positiveMod } from './rng.js';
+import { WEAR_ATLAS } from './roadwear.js';
 
 const SURFACE_SIZE = 512;
 const SMALL_SIZE = 256;
@@ -11,6 +12,9 @@ const BARK_PATCH = 56;
 const ASHLAR_SIZE = 1024;
 const ASHLAR_COLS = 10;
 const ASHLAR_ROWS = 20;
+const ASPHALT_REPEAT = 1.6;
+const ASPHALT_IMAGES = { map: 'assets/textures/asphalt_color.jpg', normalMap: 'assets/textures/asphalt_normal.jpg', roughnessMap: 'assets/textures/asphalt_rough.jpg' };
+const TWO_PI = Math.PI * 2;
 
 export function valueNoise(x, y, period, seed) {
   const ix = Math.floor(x);
@@ -265,14 +269,365 @@ function createSurfaceSet(renderer, size, seed, options) {
   };
 }
 
+function imageSlot(data, size, srgb, anisotropy, url) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), size, size), 0, 0);
+  const texture = new Texture(canvas);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = anisotropy;
+  texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+  texture.repeat.set(ASPHALT_REPEAT, ASPHALT_REPEAT);
+  texture.needsUpdate = true;
+  new ImageLoader().load(url, (image) => {
+    texture.image = image;
+    texture.needsUpdate = true;
+  });
+  return texture;
+}
+
 export function createAsphaltTextures(renderer) {
-  return createSurfaceSet(renderer, SURFACE_SIZE, 31, {
-    base: [84, 84, 86],
+  const options = {
+    base: [92, 93, 94],
     shade: asphaltShade,
     height: (px, py, size, seed) => hashUnit(px >> 1, py >> 1, seed + 3) * 0.5 + fbm(px / size * 8, py / size * 8, 8, 2, seed) * 0.15,
     roughness: (px, py, seed) => 0.86 + 0.08 * hashUnit(px >> 2, py >> 2, seed + 4),
     strength: 1.6
-  });
+  };
+  if (typeof document === 'undefined') {
+    return createSurfaceSet(renderer, SURFACE_SIZE, 31, options);
+  }
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const maps = generateSurface(SURFACE_SIZE, 31, options);
+  return {
+    map: imageSlot(maps.color, SURFACE_SIZE, true, anisotropy, ASPHALT_IMAGES.map),
+    normalMap: imageSlot(normalFromHeight(maps.height, SURFACE_SIZE, options.strength), SURFACE_SIZE, false, anisotropy, ASPHALT_IMAGES.normalMap),
+    roughnessMap: imageSlot(maps.rough, SURFACE_SIZE, false, anisotropy, ASPHALT_IMAGES.roughnessMap)
+  };
+}
+
+function cellEdges(x, y, density, seed) {
+  const gx = x * density;
+  const gy = y * density;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  let d1 = 9;
+  let d2 = 9;
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const cx = ix + ox;
+      const cy = iy + oy;
+      const fx = cx + 0.15 + 0.7 * hashUnit(cx, cy, seed) - gx;
+      const fy = cy + 0.15 + 0.7 * hashUnit(cx, cy, seed + 1) - gy;
+      const d = Math.hypot(fx, fy);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  return d2 - d1;
+}
+
+function crackLine(x, y, scale, seed, width) {
+  const e = 0.004;
+  const v = fbm(x * scale, y * scale, 64, 4, seed) - 0.5;
+  const gx = (fbm((x + e) * scale, y * scale, 64, 4, seed) - fbm((x - e) * scale, y * scale, 64, 4, seed)) / (2 * e);
+  const gy = (fbm(x * scale, (y + e) * scale, 64, 4, seed) - fbm(x * scale, (y - e) * scale, 64, 4, seed)) / (2 * e);
+  return Math.abs(v) / Math.max(Math.hypot(gx, gy), 0.05) < width;
+}
+
+function pebble(px, py, cell, seed) {
+  const cx = Math.floor(px / cell);
+  const cy = Math.floor(py / cell);
+  let best = 0;
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const gx = cx + ox;
+      const gy = cy + oy;
+      if (hashUnit(gx, gy, seed + 2) < 0.35) {
+        continue;
+      }
+      const fx = (gx + 0.2 + 0.6 * hashUnit(gx, gy, seed)) * cell - px;
+      const fy = (gy + 0.2 + 0.6 * hashUnit(gx, gy, seed + 1)) * cell - py;
+      const radius = cell * (0.3 + 0.35 * hashUnit(gx, gy, seed + 3));
+      const d = 1 - Math.hypot(fx, fy) / radius;
+      if (d > best) {
+        best = d;
+      }
+    }
+  }
+  return best;
+}
+
+function paintOut(out, r, g, b, a, h, rough) {
+  out.r = r;
+  out.g = g;
+  out.b = b;
+  out.a = a;
+  out.h = h;
+  out.rough = rough;
+  return out;
+}
+
+function wearPothole(lx, ly, px, py, variant, out) {
+  const seed = 401 + variant * 17;
+  const ragged = variant === 2 ? 0.55 : 0.36;
+  const n = fbm(lx * 2.2 + 8, ly * 2.2 + 8, 64, 3, seed);
+  const r = (Math.hypot(lx, ly) / 0.8) * (1 - ragged * 0.5 + ragged * n);
+  const fine = hashUnit(px, py, seed + 1);
+  const stoneCell = hashUnit(px >> 2, py >> 2, seed + 2);
+  if (r < 1) {
+    const depth = 1 - smooth01(0.55, 1, r);
+    const stone = pebble(px, py, variant === 2 ? 7 : 5, seed + 6);
+    const dust = fbm(lx * 4 + 3, ly * 4 + 3, 64, 2, seed + 3);
+    let cr = 58 + 36 * dust;
+    let cg = 55 + 31 * dust;
+    let cb = 50 + 25 * dust;
+    if (stone > 0) {
+      const t = (0.7 + 0.35 * fine) * (0.75 + 0.35 * Math.sqrt(stone));
+      cr = 126 * t;
+      cg = 120 * t;
+      cb = 110 * t;
+    }
+    const shade = 0.72 + 0.28 * (1 - depth) + 0.1 * (fine - 0.5);
+    if (variant === 1 && r < 0.5 + 0.12 * (n - 0.5)) {
+      return paintOut(out, 30, 33, 35, 255, -0.9, 0.06);
+    }
+    return paintOut(out, cr * shade, cg * shade, cb * shade, 255, -depth * 0.8 + Math.sqrt(stone) * 0.4 + fine * 0.08, stone > 0 ? 0.8 : 0.95);
+  }
+  if (r < 1.3) {
+    const crack = crackLine(lx + 1, ly + 1, 3.2, seed + 5, 0.012);
+    const fade = 1 - smooth01(1.08, 1.3, r + 0.12 * (fine - 0.5));
+    const lift = 0.9 + 0.25 * fine;
+    if (crack) {
+      return paintOut(out, 28, 28, 28, 255 * fade, -0.2, 0.9);
+    }
+    return paintOut(out, 112 * lift, 110 * lift, 106 * lift, 255 * fade, 0.15 + 0.2 * stoneCell, 0.95);
+  }
+  return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+}
+
+function wearPatch(lx, ly, px, py, variant, out) {
+  const seed = 503 + variant * 23;
+  const grain = hashUnit(px >> 1, py >> 1, seed);
+  const lump = hashUnit(px >> 2, py >> 2, seed + 1);
+  const n = fbm(lx * 3 + 5, ly * 3 + 5, 64, 3, seed + 2);
+  const m = Math.max(Math.abs(lx), Math.abs(ly));
+  if (variant === 0 || variant === 3) {
+    const edge = 0.985 - 0.02 * hashUnit(px >> 3, py >> 3, seed + 3);
+    if (m >= edge) {
+      return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+    }
+    if (m > edge - 0.05) {
+      return paintOut(out, 24, 24, 25, 255, 0.4, 0.38);
+    }
+    const tone = 0.86 + 0.24 * grain + 0.1 * (n - 0.5);
+    if (variant === 3 && cellEdges(lx + 1, ly + 1, 5, seed + 4) < 0.07) {
+      return paintOut(out, 30, 30, 30, 255, -0.4, 0.92);
+    }
+    const base = variant === 3 ? 84 : 72;
+    return paintOut(out, base * tone, (base + 1) * tone, (base + 3) * tone, 255, grain * 0.4, 0.84);
+  }
+  const r = (m * 0.55 + Math.hypot(lx, ly) * 0.45) * (0.88 + 0.26 * n);
+  if (r > 0.95) {
+    return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+  }
+  if (variant === 1) {
+    if (r > 0.92) {
+      return paintOut(out, 30, 30, 31, 255, -0.3, 0.6);
+    }
+    const tone = 0.88 + 0.2 * grain + 0.14 * (n - 0.5);
+    const crack = r > 0.55 && crackLine(lx + 1, ly + 1, 3, seed + 5, 0.01);
+    return crack ? paintOut(out, 34, 34, 34, 255, -0.3, 0.9) : paintOut(out, 86 * tone, 86 * tone, 84 * tone, 255, grain * 0.3, 0.9);
+  }
+  const tone = 0.75 + 0.5 * lump + 0.1 * grain;
+  const fade = 1 - smooth01(0.82, 0.95, r);
+  return paintOut(out, 48 * tone, 46 * tone, 44 * tone, 255 * fade, lump * 0.9, 0.9);
+}
+
+function wearManhole(lx, ly, px, py, variant, out) {
+  const seed = 601 + variant * 31;
+  const r = Math.hypot(lx, ly);
+  const fine = hashUnit(px, py, seed);
+  const n = fbm(lx * 3 + 2, ly * 3 + 2, 64, 3, seed + 1);
+  const lid = variant === 2 ? 0.46 : 0.65;
+  const frame = lid + 0.06;
+  if (variant === 2 ? Math.max(Math.abs(lx), Math.abs(ly)) < lid * 0.92 : r < lid) {
+    let raised = 0;
+    if (variant === 0) {
+      const ang = Math.atan2(ly, lx);
+      const rib = Math.abs(((ang / TWO_PI) * 16 + 16) % 1 - 0.5) < 0.16 && r > 0.24 && r < 0.56;
+      const ring = Math.abs(r - 0.2) < 0.025 || Math.abs(r - 0.58) < 0.025;
+      const hub = r < 0.17 && (Math.abs(lx * 9 % 1) < 0.35 || Math.abs(ly * 9 % 1) < 0.35);
+      raised = rib || ring || hub ? 1 : 0;
+    } else if (variant === 1) {
+      const u = (lx + 1) * 7;
+      const v = (ly + 1) * 7;
+      raised = Math.abs((u % 1) - 0.5) + Math.abs((v % 1) - 0.5) < 0.32 ? 1 : 0;
+    } else {
+      raised = Math.abs(((ly + 1) * 6) % 1 - 0.5) < 0.18 ? 1 : 0;
+    }
+    const rust = smooth01(0.5, 0.75, n);
+    const tone = 0.85 + 0.2 * fine;
+    const cr = (raised ? 98 : 58) * tone + rust * 34;
+    const cg = (raised ? 95 : 55) * tone + rust * 12;
+    const cb = (raised ? 90 : 52) * tone - rust * 4;
+    return paintOut(out, cr, cg, cb, 255, raised ? 0.6 : 0.1, raised ? 0.42 : 0.7);
+  }
+  if (variant === 2 ? Math.max(Math.abs(lx), Math.abs(ly)) < lid : r < frame) {
+    return paintOut(out, 74, 72, 68, 255, 0.4, 0.5);
+  }
+  const outer = 0.98 - 0.12 * n;
+  if (r > outer) {
+    return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+  }
+  const fade = 1 - smooth01(outer - 0.08, outer, r);
+  if (r < frame + 0.025) {
+    return paintOut(out, 22, 22, 22, 255, -0.6, 0.9);
+  }
+  const crack = crackLine(lx + 1, ly + 1, 3.4, seed + 2, 0.011);
+  if (crack) {
+    return paintOut(out, 30, 30, 30, 255 * fade, -0.3, 0.9);
+  }
+  const tone = 0.85 + 0.25 * hashUnit(px >> 1, py >> 1, seed + 3);
+  const base = variant === 1 ? 70 : 112;
+  return paintOut(out, base * tone, (base - 2) * tone, (base - 6) * tone, 255 * fade, 0.2 * fine, 0.92);
+}
+
+function wearDrain(lx, ly, px, py, out) {
+  const ax = Math.abs(lx);
+  const ay = Math.abs(ly);
+  const fine = hashUnit(px, py, 701);
+  if (ax < 0.74 && ay < 0.84) {
+    const slot = ((ly + 1) * 8.5) % 1 < 0.48 && ax < 0.66;
+    if (slot) {
+      return paintOut(out, 8, 8, 8, 255, -1, 0.95);
+    }
+    const tone = 0.85 + 0.25 * fine;
+    return paintOut(out, 64 * tone, 61 * tone, 57 * tone, 255, 0.5, 0.5);
+  }
+  if (ax < 0.84 && ay < 0.93) {
+    return paintOut(out, 80, 78, 74, 255, 0.6, 0.45);
+  }
+  const tone = 0.88 + 0.2 * hashUnit(px >> 1, py >> 1, 702);
+  return paintOut(out, 122 * tone, 119 * tone, 113 * tone, 255, 0.3, 0.9);
+}
+
+function wearTrench(lx, ly, px, py, out) {
+  const ay = Math.abs(ly);
+  const grain = hashUnit(px >> 1, py >> 1, 801);
+  if (ay > 0.97) {
+    return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+  }
+  if (ay > 0.91) {
+    return paintOut(out, 22, 22, 23, 255, 0.35, 0.36);
+  }
+  const n = fbm(((lx + 1) / 2) * 8, ly * 2 + 4, 8, 3, 802);
+  const tone = 0.86 + 0.22 * grain + 0.14 * (n - 0.5);
+  return paintOut(out, 74 * tone, 75 * tone, 77 * tone, 255, grain * 0.4, 0.82);
+}
+
+function wearSeal(lx, ly, px, py, out) {
+  const r = Math.hypot(lx, ly);
+  const fade = 1 - smooth01(0.8, 0.98, r);
+  if (fade <= 0) {
+    return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+  }
+  const line = crackLine(lx + 2, ly + 2, 1.1, 901, 0.012) && fbm(lx * 0.9 + 5, ly * 0.9 + 5, 64, 2, 903) > 0.38;
+  return line ? paintOut(out, 16, 16, 17, 255 * fade, 0.5, 0.3) : paintOut(out, 0, 0, 0, 0, 0, 0.9);
+}
+
+function wearAlligator(lx, ly, px, py, out) {
+  const n = fbm(lx * 2 + 1, ly * 2 + 1, 64, 3, 1001);
+  const r = Math.hypot(lx, ly) * (0.82 + 0.36 * n);
+  if (r > 0.95) {
+    return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+  }
+  const fade = 1 - smooth01(0.7, 0.95, r);
+  const edge = cellEdges(lx + 1, ly + 1, 6, 1002);
+  if (edge < 0.06) {
+    return paintOut(out, 20, 20, 20, 255 * Math.min(1, fade * 1.4), -0.6, 0.92);
+  }
+  if (edge < 0.11) {
+    return paintOut(out, 112, 110, 106, 120 * fade, 0.1, 0.95);
+  }
+  return paintOut(out, 52, 52, 52, 60 * fade, 0.3, 0.9);
+}
+
+function wearOil(lx, ly, px, py, out) {
+  const n = fbm(lx * 2 + 6, ly * 2 + 6, 64, 3, 1101);
+  const r = Math.hypot(lx, ly) * (0.8 + 0.4 * n);
+  const a = (1 - smooth01(0.25, 0.95, r)) * (0.55 + 0.45 * fbm(lx * 5 + 2, ly * 5 + 2, 64, 2, 1102));
+  return paintOut(out, 14, 13, 12, 200 * a, 0, 0.22);
+}
+
+function wearCell(cell, lx, ly, px, py, out) {
+  const pothole = WEAR_ATLAS.potholes.indexOf(cell);
+  if (pothole >= 0) {
+    return wearPothole(lx, ly, px, py, pothole, out);
+  }
+  const patch = WEAR_ATLAS.patches.indexOf(cell);
+  if (patch >= 0) {
+    return wearPatch(lx, ly, px, py, patch, out);
+  }
+  const manhole = WEAR_ATLAS.manholes.indexOf(cell);
+  if (manhole >= 0) {
+    return wearManhole(lx, ly, px, py, manhole, out);
+  }
+  if (cell === WEAR_ATLAS.valve) {
+    return wearManhole(lx, ly, px, py, 2, out);
+  }
+  if (cell === WEAR_ATLAS.drain) {
+    return wearDrain(lx, ly, px, py, out);
+  }
+  if (cell === WEAR_ATLAS.trench) {
+    return wearTrench(lx, ly, px, py, out);
+  }
+  if (cell === WEAR_ATLAS.seal) {
+    return wearSeal(lx, ly, px, py, out);
+  }
+  if (cell === WEAR_ATLAS.alligator) {
+    return wearAlligator(lx, ly, px, py, out);
+  }
+  if (cell === WEAR_ATLAS.oil) {
+    return wearOil(lx, ly, px, py, out);
+  }
+  return paintOut(out, 0, 0, 0, 0, 0, 0.9);
+}
+
+export function createWearAtlas(renderer) {
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const size = WEAR_ATLAS.size;
+  const grid = WEAR_ATLAS.grid;
+  const span = size / grid;
+  const maps = newMaps(size);
+  const out = { r: 0, g: 0, b: 0, a: 0, h: 0, rough: 0.9 };
+  for (let py = 0; py < size; py++) {
+    const cv = Math.floor(py / span);
+    const ly = ((py - cv * span + 0.5) / span) * 2 - 1;
+    for (let px = 0; px < size; px++) {
+      const cu = Math.floor(px / span);
+      const lx = ((px - cu * span + 0.5) / span) * 2 - 1;
+      const p = py * size + px;
+      wearCell(cv * grid + cu, lx, ly, px, py, out);
+      setPixel(maps.color, p * 4, out.r, out.g, out.b, clamp255(out.a));
+      maps.height[p] = out.a > 8 ? out.h : 0;
+      setRough(maps, p, out.rough);
+    }
+  }
+  return {
+    map: dataTexture(maps.color, size, true, anisotropy),
+    normalMap: dataTexture(normalFromHeight(maps.height, size, 2.4), size, false, anisotropy),
+    roughnessMap: dataTexture(maps.rough, size, false, anisotropy)
+  };
 }
 
 function concreteJoint(px, py, size) {
@@ -449,6 +804,7 @@ export function createTextureSet(renderer) {
     lampMask: createLampMask(),
     facade: createFacadeTextures(renderer, 7),
     asphalt: createAsphaltTextures(renderer),
+    roadwear: createWearAtlas(renderer),
     concrete: createConcreteTextures(renderer),
     ballast: createBallastTextures(renderer),
     roof: createRoofTextures(renderer),

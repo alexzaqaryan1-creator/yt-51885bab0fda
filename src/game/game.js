@@ -1,6 +1,9 @@
 import { buildRoadNet } from './roadnet.js';
 import { createTraffic } from './traffic.js';
 import { createCrowd } from './crowd.js';
+import { loadHumans } from './humans.js';
+import { attachOnboard } from './cabin.js';
+import { createDriver } from './driver.js';
 import { createPlayerVehicle } from './vehicle.js';
 import { createInput } from './input.js';
 import { createCameras } from './cameras.js';
@@ -14,7 +17,7 @@ import { t, getLang, setLang } from './i18n.js';
 
 const CONTROL_FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard'];
 const TAKEOVER_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
-const QUALITY_PIXEL = { low: 0.75, medium: 1, high: 1.5 };
+const QUALITY_PIXEL = { low: 1, medium: 1.25, high: 1.5 };
 const QUALITIES = ['low', 'medium', 'high'];
 const TRAFFIC_LEVELS = ['low', 'normal', 'heavy'];
 const SKY_PERIOD = 90;
@@ -40,7 +43,7 @@ export function createGame(app, options = {}) {
   const uiRoot = options.uiRoot || document.body;
   const saved = options.saved && typeof options.saved === 'object' ? options.saved : {};
   const routes = routeArray(world.routes);
-  const player = { x: 0, y: 0, z: 0, heading: 0, speed: 0, length: 12, width: 2.55, doorsOpen: false, indicator: 0 };
+  const player = { x: 0, y: 0, z: 0, cx: 0, cz: 0, heading: 0, speed: 0, length: 12, width: 2.55, doorsOpen: false, indicator: 0 };
   const settings = {
     hour: 13,
     traffic: 'normal',
@@ -97,6 +100,9 @@ export function createGame(app, options = {}) {
     try {
       audio.start().then((ok) => {
         audioStarted = ok === true;
+        if (audioStarted && world.life) {
+          world.life.attachAudio(audio.context);
+        }
       }, () => {
         audioStarted = false;
       });
@@ -122,7 +128,14 @@ export function createGame(app, options = {}) {
   function applyQuality(quality) {
     const q = QUALITIES.includes(quality) ? quality : 'medium';
     world.quality = q;
+    if (typeof app.setShadowQuality === 'function') {
+      app.setShadowQuality(q);
+    }
     const cap = QUALITY_PIXEL[q];
+    if (typeof app.setPixelCap === 'function') {
+      app.setPixelCap(cap);
+      return;
+    }
     const ratio = Math.min(window.devicePixelRatio || 1, cap);
     if (Math.abs(app.renderer.getPixelRatio() - ratio) > 1e-3) {
       app.renderer.setPixelRatio(ratio);
@@ -158,7 +171,14 @@ export function createGame(app, options = {}) {
       world.quality = quality;
       traffic = createTraffic(world, net, { seed: 4242 });
       world.traffic = traffic;
+      if (world.humans === undefined) {
+        world.humans = await loadHumans().catch((error) => {
+          console.warn('people assets failed', error);
+          return null;
+        });
+      }
       crowd = createCrowd(world, net);
+      world.crowd = crowd;
       traffic.setPedestrianSource(crowd);
       systemsQuality = quality;
     }
@@ -241,6 +261,9 @@ export function createGame(app, options = {}) {
       cams = null;
     }
     if (bus) {
+      if (bus.onboard) {
+        bus.onboard.dispose();
+      }
       bus.dispose();
       bus = null;
       world.bus = null;
@@ -295,10 +318,14 @@ export function createGame(app, options = {}) {
     world.scene.add(bus.object3d);
     bus.attach({ net, traffic });
     world.bus = bus;
+    if (world.life) {
+      world.life.attachBus(bus);
+    }
     player.length = bus.spec.length;
     player.width = bus.spec.width;
     input = createInput(app.renderer.domElement);
     cams = createCameras(world, bus, { mode: 'chase' });
+    bus.onboard = attachOnboard(world, bus, world.humans, createDriver);
     session = createSession(world, { route, bus, crowd, net, traffic, hud, audio, hour: c.hour, onClose: toMenu, onFinish: openSummary });
     autopilot = createAutopilot({ net, traffic, crowd, bus, session, route, world });
     setAutopilot(c.autopilot, true);
@@ -552,8 +579,11 @@ export function createGame(app, options = {}) {
     net.update(dt);
     traffic.update(dt, player, crowd);
     cams.update(dt);
+    if (bus.onboard) {
+      bus.onboard.update(dt, cams);
+    }
     crowd.update(dt, player, traffic);
-    session.update(dt);
+    session.update(dt, c);
     audio.update(dt, bus.state);
     hud.update(session, bus.state, route);
     if (minimap) {
@@ -705,7 +735,9 @@ export function createGame(app, options = {}) {
       cars: traffic ? traffic.count() : 0,
       walkers: crowd && crowd.stats ? crowd.stats().walkers : 0,
       lanes: net ? net.lanes.length : 0,
-      pixelRatio: app.renderer.getPixelRatio()
+      pixelRatio: app.renderer.getPixelRatio(),
+      dynScale: app.dyn ? app.dyn.scale : 1,
+      frameAvgMs: app.dyn ? Math.round(app.dyn.avg * 10) / 10 : 0
     };
   }
 
@@ -766,6 +798,32 @@ export function createGame(app, options = {}) {
       menu: toMenu,
       explore(config) {
         return explore(config || {});
+      },
+      camera(view, yaw, pitch) {
+        if (!cams) return null;
+        if (view && view !== cams.mode) { cams.setMode(view); onCameraChanged(); }
+        if (Number.isFinite(yaw) || Number.isFinite(pitch)) cams.setLook(yaw || 0, pitch || 0, true);
+        return cams.mode;
+      },
+      people() {
+        return { world, bus, cams, crowd, humans: world.humans };
+      },
+      simulate(seconds, step, each) {
+        if (mode !== 'drive' || !bus || paused || summaryOpen) {
+          return null;
+        }
+        const h = Number.isFinite(step) && step > 0 ? Math.min(0.05, step) : 1 / 30;
+        const n = Math.max(1, Math.round((Number(seconds) || 0) / h));
+        for (let i = 0; i < n; i++) {
+          updateDrive(h);
+          if (typeof each === 'function') {
+            each(h, i);
+          }
+          if (mode !== 'drive' || paused || summaryOpen) {
+            break;
+          }
+        }
+        return state();
       }
     }
   };

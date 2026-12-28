@@ -60,7 +60,7 @@ const CROSS_BAND = 4;
 const LAT_ACCEL = 2.2;
 const MIN_TURN_SPEED = 2.5;
 const SEPARATION = 2.3;
-const NEAR_MISS = 2.3;
+const NEAR_MISS = 3.1;
 const GRID_CELL = 32;
 const POINT_CELL = 32;
 const POINT_REACH = 14;
@@ -74,6 +74,8 @@ const TURN_WEIGHT = { straight: 1, right: 0.38, left: 0.3 };
 const GROUP_LANE = 9;
 const MICRO_APPROACH = 3;
 const STOP_CLEARANCE = 2.6;
+const BOX_SETBACK = 6;
+const BOX_SETBACK_MERGE = 12;
 const stopPoint = { x: 0, z: 0 };
 const stopDist = { d: 0, s: 0 };
 const GROUP_SPAN = 24;
@@ -1381,6 +1383,9 @@ function yieldsTo(lanes, a, b) {
   if (A.linkId === B.linkId && A.dir === B.dir) {
     return A.index > B.index || (A.index === B.index && a.id > b.id);
   }
+  if (A.internal !== B.internal && (A.internal ? B.control === 'signal' : A.control === 'signal')) {
+    return !A.internal;
+  }
   let pa = A.prio;
   let pb = B.prio;
   if (A.control === 'signal' && B.control === 'signal') {
@@ -1515,6 +1520,68 @@ function markStopBack(ctx) {
     }
     lane.stopBack = Math.min(back, limit);
     count++;
+  }
+  for (const lane of ctx.lanes) {
+    if (lane.isConnector || lane.stopBack > 0 || (lane.control === 'none' && lane.rule !== 'right') || lane.to < 0) {
+      continue;
+    }
+    const node = ctx.nodes[lane.to];
+    if (!node || (node.ends.length < 3 && node.ctrl < 0)) {
+      continue;
+    }
+    const members = node.group || [node.id];
+    const others = [];
+    for (const m of members) {
+      for (const id of ctx.nodes[m].connectors) {
+        const conn = ctx.lanes[id];
+        const inL = ctx.lanes[conn.inLane];
+        if (inL && inL !== lane && !others.includes(inL) && inL.linkId !== lane.linkId && inL.layer === lane.layer) {
+          others.push(inL);
+        }
+      }
+    }
+    const limit = Math.min(others.length > 0 ? BOX_SETBACK_MERGE : BOX_SETBACK, lane.stopS - 2);
+    let back = 0;
+    while (back < limit) {
+      lanePoint(lane, lane.stopS - back, stopPoint);
+      let clear = true;
+      for (const m of members) {
+        if (back >= BOX_SETBACK) {
+          break;
+        }
+        for (const id of ctx.nodes[m].connectors) {
+          const conn = ctx.lanes[id];
+          if (conn.inLane === lane.id || conn.layer !== lane.layer) {
+            continue;
+          }
+          distanceToPolyline(stopPoint.x, stopPoint.z, conn.pts, conn.s, stopDist);
+          if (stopDist.d < STOP_CLEARANCE) {
+            clear = false;
+            break;
+          }
+        }
+        if (!clear) {
+          break;
+        }
+      }
+      if (clear) {
+        for (const other of others) {
+          distanceToPolyline(stopPoint.x, stopPoint.z, other.pts, other.s, stopDist);
+          if (stopDist.d < (other.width + lane.width) * 0.5 && stopDist.d < STOP_CLEARANCE + 0.6) {
+            clear = false;
+            break;
+          }
+        }
+      }
+      if (clear) {
+        break;
+      }
+      back += 0.5;
+    }
+    if (back > 0) {
+      lane.stopBack = Math.max(0, Math.min(back, limit));
+      count++;
+    }
   }
   return count;
 }

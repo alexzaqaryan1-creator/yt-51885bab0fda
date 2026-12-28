@@ -67,13 +67,15 @@ const GRADE_SHADER = {
   name: 'GradeShader',
   uniforms: {
     tDiffuse: { value: null },
-    uTime: { value: 0 }
+    uTime: { value: 0 },
+    uSaturation: { value: 1.04 }
   },
   vertexShader: VERTEX,
   fragmentShader: `
 precision highp float;
 uniform sampler2D tDiffuse;
 uniform float uTime;
+uniform float uSaturation;
 varying vec2 vUv;
 float hash12(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -83,7 +85,7 @@ void main() {
   vec3 gain = vec3(1.025, 1.0, 0.975);
   vec3 c = texel.rgb * gain;
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(luma), c, 1.04);
+  c = mix(vec3(luma), c, uSaturation);
   vec2 d = vUv - 0.5;
   c *= 1.0 - 0.22 * pow(dot(d, d) * 2.0, 1.4);
   c *= 1.0 + (hash12(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5) * 0.02;

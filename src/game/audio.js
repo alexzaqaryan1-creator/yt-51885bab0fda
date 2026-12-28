@@ -4,6 +4,8 @@ const MASTER_LEVEL = 0.8;
 const SMOOTH = 0.05;
 const HISS_GAP = 2.5;
 const BEEP_PERIOD = 0.9;
+const VOWELS = [[800, 1250], [520, 1800], [340, 2250], [520, 950], [370, 820], [640, 1500]];
+const MOOD_CONTOUR = { talk: [1, 1.04, 0.96], complain: [1.12, 1, 0.84], ask: [0.96, 0.98, 1.22], thanks: [1.05, 1, 0.92], phone: [1, 1.08, 0.98], shout: [1.25, 1.18, 1.05] };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -76,6 +78,10 @@ export function createAudio(options = {}) {
     beep: 0,
     boost: 0,
     throttle: 0,
+    bumps: 0,
+    ac: null,
+    windows: null,
+    voiceAt: -10,
     started: false
   };
 
@@ -236,7 +242,58 @@ export function createAudio(options = {}) {
     beeperFilter.connect(beeperGain);
     beeperGain.connect(master);
 
-    const oscillators = [idleOsc, loadOsc, sub, clatterLfo, turbo, hornA, hornB, beeper];
+    const rumbleSrc = loopNoise(brown);
+    const rumbleFilter = filter('lowpass', 95, 0.9);
+    const rumbleGain = gain(0);
+    rumbleSrc.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(master);
+
+    const rattleSrc = loopNoise(white);
+    const rattleBand = filter('bandpass', 2900, 2.6);
+    const rattleGain = gain(0);
+    const rattleLfo = ctx.createOscillator();
+    rattleLfo.type = 'square';
+    rattleLfo.frequency.value = 13;
+    const rattleDepth = gain(0);
+    rattleLfo.connect(rattleDepth);
+    rattleDepth.connect(rattleGain.gain);
+    rattleSrc.connect(rattleBand);
+    rattleBand.connect(rattleGain);
+    rattleGain.connect(master);
+
+    const acSrc = loopNoise(white);
+    const acBand = filter('bandpass', 540, 0.55);
+    const acGain = gain(0);
+    acSrc.connect(acBand);
+    acBand.connect(acGain);
+    acGain.connect(master);
+    const acHissSrc = loopNoise(white);
+    const acHiss = filter('highpass', 3800, 0.5);
+    const acHissGain = gain(0);
+    acHissSrc.connect(acHiss);
+    acHiss.connect(acHissGain);
+    acHissGain.connect(master);
+    const acDrone = ctx.createOscillator();
+    acDrone.type = 'triangle';
+    acDrone.frequency.value = 98;
+    const acDroneGain = gain(0);
+    acDrone.connect(acDroneGain);
+    acDroneGain.connect(master);
+
+    const streetSrc = loopNoise(white);
+    const streetBand = filter('bandpass', 1100, 0.45);
+    const streetGain = gain(0);
+    streetSrc.connect(streetBand);
+    streetBand.connect(streetGain);
+    streetGain.connect(master);
+
+    const voiceBus = gain(1);
+    const voiceTone = filter('lowpass', 3600, 0.6);
+    voiceBus.connect(voiceTone);
+    voiceTone.connect(master);
+
+    const oscillators = [idleOsc, loadOsc, sub, clatterLfo, turbo, hornA, hornB, beeper, rattleLfo, acDrone];
     for (const o of oscillators) {
       o.start();
     }
@@ -271,7 +328,20 @@ export function createAudio(options = {}) {
       humGain,
       hornGain,
       beeperGain,
-      sources: [clatterSrc, roarSrc, rollSrc, windSrc, retarderSrc, ambSrc, hum, ...oscillators]
+      rumbleFilter,
+      rumbleGain,
+      rattleGain,
+      rattleDepth,
+      rattleLfo,
+      acGain,
+      acBand,
+      acHissGain,
+      acDrone,
+      acDroneGain,
+      streetGain,
+      streetBand,
+      voiceBus,
+      sources: [clatterSrc, roarSrc, rollSrc, windSrc, retarderSrc, ambSrc, hum, rumbleSrc, rattleSrc, acSrc, acHissSrc, streetSrc, ...oscillators]
     };
   }
 
@@ -439,6 +509,93 @@ export function createAudio(options = {}) {
     tone({ frequency: 80, sweepTo: 35, level: level * 0.8, attack: 0.002, decay: 0.3, duration: 0.25 });
   }
 
+  function bump(level, rear) {
+    if (!ready()) {
+      return;
+    }
+    const cab = view === 'cab';
+    const l = clamp(level, 0, 1.5);
+    const near = cab ? (rear ? 0.7 : 1) : 0.55;
+    tone({ frequency: 72, sweepTo: 36, level: (0.1 + 0.26 * l) * near, attack: 0.003, decay: 0.22, duration: 0.16 });
+    burst({ type: 'lowpass', frequency: 320, level: (0.06 + 0.16 * l) * near, attack: 0.002, decay: 0.12, brown: true });
+    if (l > 0.25) {
+      const clank = (0.02 + 0.05 * l) * (cab ? 1 : 0.4);
+      burst({ type: 'bandpass', frequency: 2400 + Math.random() * 1400, q: 4, level: clank, attack: 0.001, decay: 0.05, delay: 0.03 });
+      burst({ type: 'bandpass', frequency: 3600 + Math.random() * 1600, q: 5, level: clank * 0.7, attack: 0.001, decay: 0.04, delay: 0.07 + Math.random() * 0.05 });
+      burst({ type: 'bandpass', frequency: 700, q: 0.8, level: 0.03 * l * near, attack: 0.01, hold: 0.04, decay: 0.2, delay: 0.05 });
+    }
+  }
+
+  function voice(options = {}) {
+    if (!ready()) {
+      return;
+    }
+    const t = now();
+    if (t - last.voiceAt < 0.15) {
+      return;
+    }
+    last.voiceAt = t;
+    const pitch = clamp(options.pitch || 1, 0.5, 2.2);
+    const contour = MOOD_CONTOUR[options.mood] || MOOD_CONTOUR.talk;
+    const syllables = clamp(Math.round(options.syllables || 3), 1, 6);
+    const base = 118 * pitch;
+    const loud = clamp(options.level === undefined ? 1 : options.level, 0, 2) * (view === 'cab' ? 1 : 0.55);
+    const seed = (options.seed | 0) >>> 0;
+    let at = t + 0.02;
+    for (let k = 0; k < syllables; k++) {
+      const p = syllables > 1 ? k / (syllables - 1) : 0;
+      const shape = p < 0.5 ? contour[0] + (contour[1] - contour[0]) * p * 2 : contour[1] + (contour[2] - contour[1]) * (p - 0.5) * 2;
+      const dur = 0.085 + ((seed >>> (k * 3)) & 7) * 0.011;
+      const vowel = VOWELS[(seed + k * 5 + Math.floor(Math.random() * 3)) % VOWELS.length];
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      const f = base * shape * (0.97 + Math.random() * 0.06);
+      o.frequency.setValueAtTime(f, at);
+      o.frequency.linearRampToValueAtTime(f * (p > 0.8 ? contour[2] / contour[1] : 0.985), at + dur);
+      const f1 = filter('bandpass', vowel[0] * (pitch > 1.3 ? 1.12 : 1), 4.5);
+      const f2 = filter('bandpass', vowel[1] * (pitch > 1.3 ? 1.1 : 1), 6);
+      const g = gain(0);
+      const g2 = gain(0.55);
+      o.connect(f1);
+      o.connect(f2);
+      f1.connect(g);
+      f2.connect(g2);
+      g2.connect(g);
+      g.connect(nodes.voiceBus);
+      const peak = 0.11 * loud;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(peak, at + 0.018);
+      g.gain.setValueAtTime(peak * 0.85, at + dur * 0.7);
+      g.gain.linearRampToValueAtTime(0, at + dur);
+      o.start(at);
+      o.stop(at + dur + 0.02);
+      o.onended = () => {
+        o.disconnect();
+        f1.disconnect();
+        f2.disconnect();
+        g2.disconnect();
+        g.disconnect();
+      };
+      at += dur + 0.025 + Math.random() * 0.03;
+    }
+  }
+
+  function climateClick(on) {
+    if (!ready()) {
+      return;
+    }
+    tick(on);
+    burst({ type: 'bandpass', frequency: on ? 500 : 420, q: 0.6, level: 0.05, attack: on ? 0.4 : 0.02, hold: 0.1, decay: on ? 0.3 : 0.6 });
+  }
+
+  function windowSlide(open) {
+    if (!ready()) {
+      return;
+    }
+    burst({ type: 'bandpass', frequency: open ? 900 : 1300, sweepTo: open ? 1500 : 800, q: 1.2, level: 0.05, attack: 0.05, hold: 0.25, decay: 0.2 });
+    tone({ frequency: 180, level: 0.03, attack: 0.002, decay: 0.08, delay: 0.42 });
+  }
+
   function setMuted(m) {
     muted = !!m;
     if (ready()) {
@@ -466,7 +623,6 @@ export function createAudio(options = {}) {
     set(nodes.subGain.gain, 0.18 + 0.12 * load);
     set(nodes.engineBody.frequency, 260 + rpmN * 900 + load * 1400);
     set(nodes.engineOut.gain, (0.16 + 0.1 * rpmN + 0.16 * load) * (cab ? 0.75 : 1));
-    set(nodes.cabMuffle.frequency, cab ? 1100 : 9000, 0.1);
     set(nodes.clatterGain.gain, 0.012 + 0.02 * (1 - rpmN) + 0.015 * load);
     set(nodes.clatterDepth.gain, 0.02 + 0.02 * load);
     set(nodes.clatterBand.frequency, 1700 + rpmN * 1200);
@@ -485,14 +641,47 @@ export function createAudio(options = {}) {
   function road(s) {
     const v = Math.abs(s.speed || 0);
     const cab = view === 'cab';
-    set(nodes.rollFilter.frequency, 180 + v * 22);
-    set(nodes.rollGain.gain, clamp(v / 16, 0, 1.4) * (cab ? 0.18 : 0.24));
-    set(nodes.windGain.gain, clamp((v - 8) / 20, 0, 1) * 0.05);
+    const open = s.windowsOpen === true;
+    const inside = cab && !open;
+    set(nodes.cabMuffle.frequency, cab ? (open ? 2600 : 1100) : 9000, 0.1);
+    set(nodes.rollFilter.frequency, 180 + v * 22 + (open ? 120 : 0));
+    set(nodes.rollGain.gain, clamp(v / 16, 0, 1.4) * (cab ? (open ? 0.26 : 0.18) : 0.24));
+    set(nodes.windGain.gain, clamp((v - 8) / 20, 0, 1) * 0.05 + (cab && open ? clamp(v / 14, 0, 1.2) * 0.05 : 0));
     const ret = clamp(s.retarder || 0, 0, 1) * clamp(v / 8, 0, 1);
     set(nodes.retarderFilter.frequency, 250 + v * 18);
     set(nodes.retarderGain.gain, ret * 0.05);
-    set(nodes.ambGain.gain, cab ? 0.03 : 0.055, 0.3);
-    set(nodes.humGain.gain, cab ? 0.003 : 0.007, 0.3);
+    set(nodes.ambGain.gain, inside ? 0.03 : cab ? 0.065 : 0.055, 0.3);
+    set(nodes.humGain.gain, inside ? 0.003 : cab ? 0.009 : 0.007, 0.3);
+    set(nodes.streetGain.gain, cab && open ? 0.012 : 0, 0.4);
+    const rough = clamp(s.roadRough || 0, 0, 1);
+    const heaveV = Math.abs(s.heaveVel || 0);
+    const motion = clamp(v / 12, 0, 1.4);
+    set(nodes.rumbleGain.gain, (rough * motion * 0.16 + clamp(heaveV * 2.2, 0, 0.25)) * (cab ? 1 : 0.6), 0.04);
+    set(nodes.rumbleFilter.frequency, 70 + v * 3);
+    const rattle = clamp(rough * motion * 0.5 + clamp((s.bumpAccel || 0) / 6, 0, 1) * 0.6, 0, 1);
+    set(nodes.rattleGain.gain, rattle * (cab ? 0.016 : 0.004), 0.03);
+    set(nodes.rattleDepth.gain, rattle * (cab ? 0.014 : 0.004), 0.03);
+    set(nodes.rattleLfo.frequency, 9 + v * 0.9 + Math.random() * 4, 0.05);
+  }
+
+  function climate(s) {
+    const cab = view === 'cab';
+    const ac = s.ac === true;
+    const load = clamp(s.acLoad || 0, 0, 1);
+    set(nodes.acGain.gain, ac ? (cab ? 0.05 + 0.03 * load : 0.012) : 0, 0.5);
+    set(nodes.acHissGain.gain, ac ? (cab ? 0.006 + 0.005 * load : 0.001) : 0, 0.5);
+    set(nodes.acDroneGain.gain, ac ? (cab ? 0.012 : 0.02) * load : 0, 0.8);
+    set(nodes.acDrone.frequency, 92 + load * 14, 0.5);
+    set(nodes.acBand.frequency, 480 + load * 160, 0.5);
+    if (last.ac !== null && ac !== last.ac) {
+      climateClick(ac);
+    }
+    last.ac = ac;
+    const open = s.windowsOpen === true;
+    if (last.windows !== null && open !== last.windows && cab) {
+      windowSlide(open);
+    }
+    last.windows = open;
   }
 
   function events(dt, s) {
@@ -542,13 +731,19 @@ export function createAudio(options = {}) {
       if (last.beep <= 0) {
         last.beep += BEEP_PERIOD;
         const g = nodes.beeperGain.gain;
+        const peak = view === 'cab' ? (s.windowsOpen ? 0.03 : 0.016) : 0.05;
         g.cancelScheduledValues(t);
         g.setValueAtTime(0, t);
-        g.linearRampToValueAtTime(0.05, t + 0.01);
-        g.setValueAtTime(0.05, t + 0.42);
+        g.linearRampToValueAtTime(peak, t + 0.01);
+        g.setValueAtTime(peak, t + 0.42);
         g.linearRampToValueAtTime(0, t + 0.45);
       }
     }
+    const bumps = s.bumpHits || 0;
+    if (bumps > last.bumps && Math.abs(s.speed || 0) > 0.8) {
+      bump(s.bumpHitLevel || 0.3, s.bumpHitWheel >= 2);
+    }
+    last.bumps = bumps;
   }
 
   function update(dt, busState) {
@@ -558,6 +753,7 @@ export function createAudio(options = {}) {
     const step = clamp(dt || 0, 0, 0.1);
     engine(step, busState);
     road(busState);
+    climate(busState);
     events(step, busState);
   }
 
@@ -591,6 +787,8 @@ export function createAudio(options = {}) {
     hiss,
     bell,
     crash,
+    bump,
+    voice,
     setMuted,
     setView,
     get muted() {

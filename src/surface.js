@@ -35,7 +35,22 @@ const MARGIN = 0.3;
 const DIST_WEIGHT = 0.02;
 const SEGMENT_STRIDE = 9;
 const STATION_STRIDE = 4;
-const WAY_STRIDE = 5;
+const WAY_STRIDE = 7;
+const MAX_CANDIDATES = 96;
+const FOOT_PENALTY = 0.4;
+const LEVEL_BAND = 2.2;
+const FOLLOW_LIMIT = 0.6;
+const CARVE_GAP = 0.1;
+const CARVE_STEP = 1.5;
+const FOOT_CARVE = 0.6;
+const TUNNEL_COVER = 4.6;
+const TUNNEL_HEIGHT = 4.8;
+const CROSS_DOT = 0.6;
+const UPPER_DOT = 0.85;
+const CUT_GRADE = 0.2;
+const OVERHANG_MIN = 0.6;
+const OVERHANG_REACH = 4.8;
+const LEVEL_TOUCH = 1.0;
 const SIDE_PENALTY = 0.3;
 const GROUND_PENALTY = 0.5;
 const CAP_PENALTY = 0.5;
@@ -1801,6 +1816,205 @@ function solveProfiles(net, grid, raw) {
   return { crossings: crossings.length, raisedCrossings, loweredCrossings, abutments, fills, decks: paths.length, sags, overlaps: overlaps.stations.length, coupled };
 }
 
+function upperAt(net, grid, x, z, w, spot) {
+  const { ways, hh } = net;
+  const self = ways[w];
+  const gx = Math.floor((x - grid.minX) / CELL);
+  const gz = Math.floor((z - grid.minZ) / CELL);
+  if (gx < 0 || gz < 0 || gx >= grid.nx || gz >= grid.nz) {
+    return -Infinity;
+  }
+  const cell = gz * grid.nx + gx;
+  let best = -Infinity;
+  for (let k = grid.start[cell]; k < grid.start[cell + 1]; k++) {
+    const g = grid.items[k];
+    const u = grid.way[g];
+    const other = ways[u];
+    if (u === w || !other.vehicle || other.kind === TUNNEL || other.layer <= self.layer) {
+      continue;
+    }
+    const px = x - grid.ax[g];
+    const pz = z - grid.az[g];
+    const along = px * grid.ux[g] + pz * grid.uz[g];
+    if (along < -END_SLACK || along > grid.len[g] + END_SLACK) {
+      continue;
+    }
+    if (Math.abs(px * grid.uz[g] - pz * grid.ux[g]) > other.edge) {
+      continue;
+    }
+    if (Math.abs(spot.ux * grid.ux[g] + spot.uz * grid.uz[g]) > UPPER_DOT) {
+      continue;
+    }
+    const st = locate(net, other, grid.s0[g] + Math.min(grid.len[g], Math.max(0, along)), spot);
+    const y = hh[st.lo] + (hh[st.hi] - hh[st.lo]) * st.t;
+    if (y > best) {
+      best = y;
+    }
+  }
+  return best;
+}
+
+function clearTunnels(net, grid) {
+  const { ways, hh, ss, sx, sz, snode, nodeStart, nodeItems, sway, count } = net;
+  const target = new Uint8Array(ways.length);
+  const list = [];
+  ways.forEach((way, w) => {
+    if (way.vehicle && (way.kind === TUNNEL || way.layer < 0) && way.count >= 2) {
+      target[w] = 1;
+      list.push(w);
+    }
+  });
+  const tunnels = list.length;
+  for (let n = 0; n < tunnels; n++) {
+    const way = ways[list[n]];
+    for (const i of [way.first, way.first + way.count - 1]) {
+      const node = snode[i];
+      if (node < 0) {
+        continue;
+      }
+      for (let k = nodeStart[node]; k < nodeStart[node + 1]; k++) {
+        const u = sway[nodeItems[k]];
+        const other = ways[u];
+        if (!target[u] && other.vehicle && other.kind === ORDINARY && other.layer === 0 && other.count >= 2) {
+          target[u] = 1;
+          list.push(u);
+        }
+      }
+    }
+  }
+  const fixed = new Uint8Array(count);
+  const v = new Float64Array(count);
+  const fl = new Float64Array(count);
+  const spot = { lo: -1, hi: -1, t: 0, ux: 0, uz: 0 };
+  let need = false;
+  for (const w of list) {
+    const way = ways[w];
+    const a = way.first;
+    const b = a + way.count - 1;
+    for (let i = a; i <= b; i++) {
+      v[i] = hh[i];
+      fl[i] = -Infinity;
+      const node = snode[i];
+      if (node >= 0) {
+        for (let k = nodeStart[node]; k < nodeStart[node + 1]; k++) {
+          if (!target[sway[nodeItems[k]]]) {
+            fixed[i] = 1;
+          }
+        }
+      }
+      if (fixed[i]) {
+        fl[i] = hh[i];
+        continue;
+      }
+      if (way.kind === ORDINARY && way.layer === 0) {
+        continue;
+      }
+      const p = Math.max(a, i - 1);
+      const q = Math.min(b, i + 1);
+      const dx = sx[q] - sx[p];
+      const dz = sz[q] - sz[p];
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-6) {
+        continue;
+      }
+      spot.ux = dx / len;
+      spot.uz = dz / len;
+      spot.lo = -1;
+      const up = upperAt(net, grid, sx[i], sz[i], w, spot);
+      if (up > hh[i] + 1 && up - hh[i] < CLEARANCE.vehicle) {
+        v[i] = Math.min(v[i], up - CLEARANCE.vehicle);
+        need = true;
+      }
+    }
+  }
+  const at = { lo: 0, hi: 0, t: 0 };
+  for (const c of findCrossings(net, grid)) {
+    const lo = ways[c.lo];
+    const up = ways[c.up];
+    if (!target[c.lo] || (lo.kind === ORDINARY && lo.layer === 0) || !up.vehicle || up.kind === TUNNEL) {
+      continue;
+    }
+    const hUp = valueAt(hh, locate(net, up, c.upS, at));
+    const hLo = valueAt(hh, locate(net, lo, c.loS, at));
+    if (hUp > hLo + 1 && hUp - hLo < CLEARANCE.vehicle) {
+      spreadBound(net, lo, c.loS, up.outer + CLEARANCE_SPREAD, v, hUp - CLEARANCE.vehicle, -1);
+      need = true;
+    }
+  }
+  if (!need) {
+    return 0;
+  }
+  for (let iter = 0; iter < 64; iter++) {
+    let changed = false;
+    for (const w of list) {
+      const way = ways[w];
+      const a = way.first;
+      const b = a + way.count - 1;
+      for (let i = a + 1; i <= b; i++) {
+        const d = CUT_GRADE * (ss[i] - ss[i - 1]);
+        if (v[i - 1] + d < v[i] - 1e-6) {
+          v[i] = v[i - 1] + d;
+          changed = true;
+        }
+        if (fl[i - 1] - d > fl[i] + 1e-6) {
+          fl[i] = fl[i - 1] - d;
+          changed = true;
+        }
+      }
+      for (let i = b - 1; i >= a; i--) {
+        const d = CUT_GRADE * (ss[i + 1] - ss[i]);
+        if (v[i + 1] + d < v[i] - 1e-6) {
+          v[i] = v[i + 1] + d;
+          changed = true;
+        }
+        if (fl[i + 1] - d > fl[i] + 1e-6) {
+          fl[i] = fl[i + 1] - d;
+          changed = true;
+        }
+      }
+      for (const i of [a, b]) {
+        const node = snode[i];
+        if (node < 0 || fixed[i]) {
+          continue;
+        }
+        let lo = v[i];
+        let hi = fl[i];
+        for (let k = nodeStart[node]; k < nodeStart[node + 1]; k++) {
+          const j = nodeItems[k];
+          lo = Math.min(lo, v[j]);
+          hi = Math.max(hi, fl[j]);
+        }
+        for (let k = nodeStart[node]; k < nodeStart[node + 1]; k++) {
+          const j = nodeItems[k];
+          if (v[j] > lo + 1e-6 || fl[j] < hi - 1e-6) {
+            v[j] = lo;
+            fl[j] = hi;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) {
+      break;
+    }
+  }
+  let lowered = 0;
+  for (const w of list) {
+    const way = ways[w];
+    for (let i = way.first; i < way.first + way.count; i++) {
+      if (fixed[i]) {
+        continue;
+      }
+      const t = Math.max(v[i], fl[i]);
+      if (t < hh[i] - 1e-3) {
+        hh[i] = t;
+        lowered++;
+      }
+    }
+  }
+  return lowered;
+}
+
 function packStations(net) {
   const { ss, hh, ff, rw, count } = net;
   const packed = new Float32Array(count * STATION_STRIDE);
@@ -1840,6 +2054,8 @@ function packWays(ways) {
     packed[o + 2] = way.lift;
     packed[o + 3] = way.sideLift;
     packed[o + 4] = way.kind;
+    packed[o + 5] = way.vehicle ? 1 : 0;
+    packed[o + 6] = way.layer;
   });
   return packed;
 }
@@ -1877,6 +2093,93 @@ function stationValue(st, spot, field) {
   return a + (st[spot.hi * STATION_STRIDE + field] - a) * spot.t;
 }
 
+function crossProfiles(net, raw) {
+  const { ways, ss, sx, sz, rw, count } = net;
+  const cr = new Float32Array(count * 4);
+  const nm = new Float32Array(count * 2);
+  for (const way of ways) {
+    const pts = way.pts;
+    const vs = way.vs;
+    let j = 0;
+    let mx = 0;
+    let mz = 1;
+    const offs = [-way.edge, -way.half, way.half, way.edge];
+    for (let i = way.first; i < way.first + way.count; i++) {
+      while (j < pts.length - 2 && vs[j + 1] <= ss[i] + 1e-9) {
+        j++;
+      }
+      const dx = pts[j + 1][0] - pts[j][0];
+      const dz = pts[j + 1][1] - pts[j][1];
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-9) {
+        mx = dz / len;
+        mz = -dx / len;
+      }
+      nm[i * 2] = mx;
+      nm[i * 2 + 1] = mz;
+      if (way.kind !== ORDINARY) {
+        continue;
+      }
+      for (let q = 0; q < 4; q++) {
+        cr[i * 4 + q] = clampFollow(raw(sx[i] + mx * offs[q], sz[i] + mz * offs[q]) - rw[i]);
+      }
+    }
+  }
+  return { cr, nm };
+}
+
+function crossAt(cr, i, off, half, edge) {
+  const o = i * 4;
+  const walk = edge - half > 1e-3;
+  if (off >= half) {
+    if (!walk) {
+      return cr[o + 2];
+    }
+    if (off >= edge) {
+      return cr[o + 3];
+    }
+    return cr[o + 2] + ((cr[o + 3] - cr[o + 2]) * (off - half)) / (edge - half);
+  }
+  if (off <= -half) {
+    if (!walk) {
+      return cr[o + 1];
+    }
+    if (off <= -edge) {
+      return cr[o];
+    }
+    return cr[o + 1] + ((cr[o] - cr[o + 1]) * (-half - off)) / (edge - half);
+  }
+  return half > 1e-6 ? cr[o + 1] + ((cr[o + 2] - cr[o + 1]) * (off + half)) / (2 * half) : (cr[o + 1] + cr[o + 2]) * 0.5;
+}
+
+function clampFollow(d) {
+  return d > FOLLOW_LIMIT ? FOLLOW_LIMIT : d < -FOLLOW_LIMIT ? -FOLLOW_LIMIT : d;
+}
+
+function movable(field, k) {
+  const i = k % field.nx;
+  const j = (k - i) / field.nx;
+  return i > 0 && j > 0 && i < field.nx - 1 && j < field.nz - 1;
+}
+
+function fieldHeight(field, values, x, z) {
+  const nx = field.nx;
+  const fx = (x - field.minX) / field.cellX;
+  const fz = (z - field.minZ) / field.cellZ;
+  const i = Math.min(nx - 2, Math.max(0, Math.floor(fx)));
+  const j = Math.min(field.nz - 2, Math.max(0, Math.floor(fz)));
+  const a = Math.min(1, Math.max(0, fx - i));
+  const b = Math.min(1, Math.max(0, fz - j));
+  const h00 = values[j * nx + i];
+  const h10 = values[j * nx + i + 1];
+  const h01 = values[(j + 1) * nx + i];
+  const h11 = values[(j + 1) * nx + i + 1];
+  if (b <= a) {
+    return h00 + a * (h10 - h00) + b * (h11 - h10);
+  }
+  return h00 + b * (h01 - h00) + a * (h11 - h01);
+}
+
 export function createDriveSurface({ city, groundHeight, rawHeight }) {
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const ground = toSampler(groundHeight);
@@ -1891,6 +2194,11 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
   sampleRaw(net, raw);
   const grid = buildGrid(net);
   const solveStats = solveProfiles(net, grid, raw);
+  solveStats.clearedTunnel = clearTunnels(net, grid);
+  crossFactors(net);
+  const { cr: crossData, nm: normalData } = crossProfiles(net, raw);
+  const stationX = net.sx;
+  const stationZ = net.sz;
   const byId = new Map();
   ways.forEach((way, w) => {
     if (!byId.has(way.id)) {
@@ -1907,102 +2215,268 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
   const gridNx = grid.nx;
   const gridNz = grid.nz;
   const picked = new Float64Array(2);
+  const candWay = new Int32Array(MAX_CANDIDATES);
+  const candY = new Float64Array(MAX_CANDIDATES);
+  const candDist = new Float64Array(MAX_CANDIDATES);
+  const candFlags = new Uint8Array(MAX_CANDIDATES);
+  const candUx = new Float32Array(MAX_CANDIDATES);
+  const candUz = new Float32Array(MAX_CANDIDATES);
+  let candCovered = false;
+  let uncutValues = null;
+  let coreField = null;
+  let wearModel = null;
   const spot = { lo: 0, hi: 0, t: 0 };
   const profiles = new Map();
 
+  function collect(x, z) {
+    let n = 0;
+    let covered = false;
+    const gx = Math.floor((x - gridX) / CELL);
+    const gz = Math.floor((z - gridZ) / CELL);
+    if (gx < 0 || gz < 0 || gx >= gridNx || gz >= gridNz) {
+      return 0;
+    }
+    const cell = gz * gridNx + gx;
+    const end = cellStart[cell + 1];
+    for (let k = cellStart[cell]; k < end && n < MAX_CANDIDATES; k++) {
+      const o = cellItems[k] * SEGMENT_STRIDE;
+      const px = x - seg[o];
+      const pz = z - seg[o + 1];
+      const ux = seg[o + 2];
+      const uz = seg[o + 3];
+      const len = seg[o + 4];
+      const code = seg[o + 8] | 0;
+      let along = px * ux + pz * uz;
+      const cross = px * uz - pz * ux;
+      let dist = Math.abs(cross);
+      let capped = false;
+      if (along < 0) {
+        if ((code & 1) !== 0) {
+          dist = Math.sqrt(px * px + pz * pz);
+          capped = true;
+        } else if (along < -END_SLACK) {
+          continue;
+        }
+        along = 0;
+      } else if (along > len) {
+        if ((code & 2) !== 0) {
+          const ex = px - ux * len;
+          const ez = pz - uz * len;
+          dist = Math.sqrt(ex * ex + ez * ez);
+          capped = true;
+        } else if (along > len + END_SLACK) {
+          continue;
+        }
+        along = len;
+      }
+      const w = code >> 2;
+      const wo = w * WAY_STRIDE;
+      if (dist > wayData[wo + 1]) {
+        continue;
+      }
+      const s = seg[o + 5] + along;
+      let lo = seg[o + 6];
+      let hi = seg[o + 7];
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (st[mid * STATION_STRIDE] <= s) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      const a = lo * STATION_STRIDE;
+      const b = hi * STATION_STRIDE;
+      const span = st[b] - st[a];
+      let t = span > 1e-6 ? (s - st[a]) / span : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      let y = st[a + 1] + (st[b + 1] - st[a + 1]) * t;
+      const f = st[a + 2] + (st[b + 2] - st[a + 2]) * t;
+      if (f > 0) {
+        const half = wayData[wo] - MARGIN;
+        const edge = wayData[wo + 1] - MARGIN;
+        const c0 = crossAt(crossData, lo, cross, half, edge);
+        y += f * (c0 + (crossAt(crossData, hi, cross, half, edge) - c0) * t);
+      }
+      const kerb = dist > wayData[wo];
+      y += kerb ? wayData[wo + 3] : wayData[wo + 2];
+      if (wayData[wo + 4] === ORDINARY) {
+        covered = true;
+      }
+      candWay[n] = w;
+      candUx[n] = ux;
+      candUz[n] = uz;
+      candY[n] = y;
+      candDist[n] = dist;
+      candFlags[n] = (kerb ? 1 : 0) | (capped ? 2 : 0);
+      n++;
+    }
+    candCovered = covered;
+    return n;
+  }
+
+  function overhangs(x, z, y, wayId, dirX, dirZ, mode) {
+    const self = byId.get(wayId);
+    const selfLayer = self === undefined ? 0 : ways[self].layer;
+    const n = collect(x, z);
+    for (let i = 0; i < n; i++) {
+      const w = candWay[i];
+      if (w === self || (candFlags[i] & 1) !== 0) {
+        continue;
+      }
+      const wo = w * WAY_STRIDE;
+      if (wayData[wo + 5] === 0) {
+        continue;
+      }
+      const kind = wayData[wo + 4];
+      const layer = wayData[wo + 6];
+      const dy = y - candY[i];
+      if (mode === 1 && layer !== selfLayer && dy > -LEVEL_TOUCH && dy < OVERHANG_MIN) {
+        return true;
+      }
+      if (dy < OVERHANG_MIN || dy > OVERHANG_REACH) {
+        continue;
+      }
+      if (mode === 2 ? kind !== TUNNEL && !(layer < selfLayer) : kind !== TUNNEL && !(layer < 0) && !(mode === 1 && layer < selfLayer)) {
+        continue;
+      }
+      if (Math.abs(dirX * candUx[i] + dirZ * candUz[i]) < CROSS_DOT) {
+        continue;
+      }
+      if (kind === TUNNEL && uncutAt(x, z) - candY[i] >= TUNNEL_COVER) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  const layeredBoxes = [];
+  for (const way of ways) {
+    if (!way.vehicle || (way.kind === ORDINARY && way.layer === 0)) {
+      continue;
+    }
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (const p of way.pts) {
+      x0 = Math.min(x0, p[0]);
+      z0 = Math.min(z0, p[1]);
+      x1 = Math.max(x1, p[0]);
+      z1 = Math.max(z1, p[1]);
+    }
+    layeredBoxes.push(x0 - way.outer, z0 - way.outer, x1 + way.outer, z1 + way.outer);
+  }
+
+  function nearLayered(minX, minZ, maxX, maxZ) {
+    for (let k = 0; k < layeredBoxes.length; k += 4) {
+      if (layeredBoxes[k] <= maxX && layeredBoxes[k + 2] >= minX && layeredBoxes[k + 1] <= maxZ && layeredBoxes[k + 3] >= minZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function shadowed(n, i) {
+    const wi = candWay[i];
+    const oi = wi * WAY_STRIDE;
+    const kerb = (candFlags[i] & 1) !== 0;
+    const foot = wayData[oi + 5] === 0;
+    if (!kerb && !foot) {
+      return false;
+    }
+    const layer = wayData[oi + 6];
+    const yi = candY[i];
+    for (let j = 0; j < n; j++) {
+      if (j === i || (candFlags[j] & 1) !== 0) {
+        continue;
+      }
+      const wj = candWay[j];
+      const oj = wj * WAY_STRIDE;
+      if (wayData[oj + 5] === 0) {
+        continue;
+      }
+      if (wj === wi) {
+        if (kerb) {
+          return true;
+        }
+        continue;
+      }
+      if (wayData[oj + 6] === layer) {
+        return true;
+      }
+      const dy = yi - candY[j];
+      if (dy > -LEVEL_TOUCH && dy < OVERHANG_MIN) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function pick(x, z, hintY) {
+    const n = collect(x, z);
+    const hinted = typeof hintY === 'number' && hintY === hintY;
+    let inVehicle = false;
+    for (let i = 0; i < n; i++) {
+      if (wayData[candWay[i] * WAY_STRIDE + 5] === 1) {
+        inVehicle = true;
+      }
+    }
     let pickWay = -1;
     let pickY = NaN;
     let bestScore = Infinity;
-    let covered = false;
-    let rawHere = NaN;
-    const hinted = typeof hintY === 'number' && hintY === hintY;
-    const gx = Math.floor((x - gridX) / CELL);
-    const gz = Math.floor((z - gridZ) / CELL);
-    if (gx >= 0 && gz >= 0 && gx < gridNx && gz < gridNz) {
-      const cell = gz * gridNx + gx;
-      const end = cellStart[cell + 1];
-      for (let k = cellStart[cell]; k < end; k++) {
-        const o = cellItems[k] * SEGMENT_STRIDE;
-        const px = x - seg[o];
-        const pz = z - seg[o + 1];
-        const ux = seg[o + 2];
-        const uz = seg[o + 3];
-        const len = seg[o + 4];
-        const code = seg[o + 8] | 0;
-        let along = px * ux + pz * uz;
-        let dist = Math.abs(px * uz - pz * ux);
-        let capped = false;
-        if (along < 0) {
-          if ((code & 1) !== 0) {
-            dist = Math.sqrt(px * px + pz * pz);
-            capped = true;
-          } else if (along < -END_SLACK) {
-            continue;
-          }
-          along = 0;
-        } else if (along > len) {
-          if ((code & 2) !== 0) {
-            const ex = px - ux * len;
-            const ez = pz - uz * len;
-            dist = Math.sqrt(ex * ex + ez * ez);
-            capped = true;
-          } else if (along > len + END_SLACK) {
-            continue;
-          }
-          along = len;
+    for (let i = 0; i < n; i++) {
+      const shadow = shadowed(n, i);
+      candFlags[i] = shadow ? candFlags[i] | 4 : candFlags[i] & 3;
+      if (shadow) {
+        continue;
+      }
+      const w = candWay[i];
+      const wo = w * WAY_STRIDE;
+      const y = candY[i];
+      const flags = candFlags[i];
+      let score = hinted ? Math.abs(y - hintY) : wayData[wo + 4] === TUNNEL ? Infinity : -y;
+      score += candDist[i] * DIST_WEIGHT + ((flags & 1) !== 0 ? SIDE_PENALTY : 0) + ((flags & 2) !== 0 ? CAP_PENALTY : 0);
+      if (inVehicle && wayData[wo + 5] === 0) {
+        score += FOOT_PENALTY;
+      }
+      if (score < bestScore || pickWay < 0) {
+        if (score < bestScore) {
+          bestScore = score;
         }
-        const wo = (code >> 2) * WAY_STRIDE;
-        if (dist > wayData[wo + 1]) {
+        pickWay = w;
+        pickY = y;
+      }
+    }
+    let g = NaN;
+    if (!candCovered) {
+      g = ground(x, z);
+      const score = hinted ? Math.abs(g - hintY) + GROUND_PENALTY : -g;
+      if (pickWay < 0 || score < bestScore) {
+        pickWay = -1;
+        pickY = g;
+      }
+    }
+    if (pickWay >= 0) {
+      const layer = wayData[pickWay * WAY_STRIDE + 6];
+      const base = pickY;
+      for (let i = 0; i < n; i++) {
+        if ((candFlags[i] & 4) !== 0) {
           continue;
         }
-        const s = seg[o + 5] + along;
-        let lo = seg[o + 6];
-        let hi = seg[o + 7];
-        while (hi - lo > 1) {
-          const mid = (lo + hi) >> 1;
-          if (st[mid * STATION_STRIDE] <= s) {
-            lo = mid;
-          } else {
-            hi = mid;
-          }
-        }
-        const a = lo * STATION_STRIDE;
-        const b = hi * STATION_STRIDE;
-        const span = st[b] - st[a];
-        let t = span > 1e-6 ? (s - st[a]) / span : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        let y = st[a + 1] + (st[b + 1] - st[a + 1]) * t;
-        const f = st[a + 2] + (st[b + 2] - st[a + 2]) * t;
-        if (f > 0) {
-          if (rawHere !== rawHere) {
-            rawHere = raw(x, z);
-          }
-          y += f * (rawHere - (st[a + 3] + (st[b + 3] - st[a + 3]) * t));
-        }
-        const kerb = dist > wayData[wo];
-        y += kerb ? wayData[wo + 3] : wayData[wo + 2];
-        const kind = wayData[wo + 4];
-        if (kind === ORDINARY) {
-          covered = true;
-        }
-        let score = hinted ? Math.abs(y - hintY) : kind === TUNNEL ? Infinity : -y;
-        score += dist * DIST_WEIGHT + (kerb ? SIDE_PENALTY : 0) + (capped ? CAP_PENALTY : 0);
-        if (score < bestScore || pickWay < 0) {
-          if (score < bestScore) {
-            bestScore = score;
-          }
-          pickWay = code >> 2;
+        const y = candY[i];
+        if (y > pickY && (y <= base + LEVEL_TOUCH || (y <= base + LEVEL_BAND && wayData[candWay[i] * WAY_STRIDE + 6] === layer))) {
           pickY = y;
         }
       }
-    }
-    if (!covered) {
-      const y = ground(x, z);
-      const score = hinted ? Math.abs(y - hintY) + GROUND_PENALTY : -y;
-      if (pickWay < 0 || score < bestScore) {
-        pickWay = -1;
-        pickY = y;
+      if (wayData[pickWay * WAY_STRIDE + 4] !== TUNNEL) {
+        if (g !== g) {
+          g = ground(x, z);
+        }
+        if (g > pickY) {
+          pickY = g;
+        }
       }
     }
     picked[0] = pickY;
@@ -2014,7 +2488,64 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
     return pick(x, z, hintY);
   }
 
+  function probe(x, z) {
+    const list = [];
+    const gx = Math.floor((x - gridX) / CELL);
+    const gz = Math.floor((z - gridZ) / CELL);
+    if (gx < 0 || gz < 0 || gx >= gridNx || gz >= gridNz) {
+      return list;
+    }
+    const cell = gz * gridNx + gx;
+    for (let k = cellStart[cell]; k < cellStart[cell + 1]; k++) {
+      const o = cellItems[k] * SEGMENT_STRIDE;
+      const px = x - seg[o];
+      const pz = z - seg[o + 1];
+      const ux = seg[o + 2];
+      const uz = seg[o + 3];
+      const len = seg[o + 4];
+      const code = seg[o + 8] | 0;
+      let along = px * ux + pz * uz;
+      let dist = Math.abs(px * uz - pz * ux);
+      if (along < 0) {
+        if ((code & 1) !== 0) {
+          dist = Math.sqrt(px * px + pz * pz);
+        } else if (along < -END_SLACK) {
+          continue;
+        }
+        along = 0;
+      } else if (along > len) {
+        if ((code & 2) !== 0) {
+          dist = Math.hypot(px - ux * len, pz - uz * len);
+        } else if (along > len + END_SLACK) {
+          continue;
+        }
+        along = len;
+      }
+      const w = code >> 2;
+      const wo = w * WAY_STRIDE;
+      if (dist > wayData[wo + 1]) {
+        continue;
+      }
+      const way = ways[w];
+      const s = seg[o + 5] + along;
+      list.push({ wayId: way.id, cls: way.cls, kind: way.kind, layer: way.layer, dist: +dist.toFixed(2), half: way.half, kerb: dist > wayData[wo], centre: +centreAt(w, s).toFixed(2), y: +(heightOn(w, s, x, z) + (dist > wayData[wo] ? wayData[wo + 3] : wayData[wo + 2])).toFixed(2) });
+    }
+    return list;
+  }
+
   const shared = { wayId: 0, cls: '', bridge: false, tunnel: false, y: 0 };
+
+  function bumpAt(x, z) {
+    return wearModel ? wearModel.bumpAt(x, z) : 0;
+  }
+
+  function roughnessAt(x, z) {
+    return wearModel ? wearModel.roughnessAt(x, z) : 0;
+  }
+
+  function attachWear(model) {
+    wearModel = model || null;
+  }
 
   function roadAt(x, z, hintY, out) {
     pick(x, z, hintY);
@@ -2043,7 +2574,15 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
     if (f <= 0) {
       return base;
     }
-    return base + f * (raw(x, z) - stationValue(st, spot, 3));
+    const lo = spot.lo;
+    const hi = spot.hi;
+    const t = spot.t;
+    const px = stationX[lo] + (stationX[hi] - stationX[lo]) * t;
+    const pz = stationZ[lo] + (stationZ[hi] - stationZ[lo]) * t;
+    const off = (x - px) * normalData[lo * 2] + (z - pz) * normalData[lo * 2 + 1];
+    const way = ways[w];
+    const c0 = crossAt(crossData, lo, off, way.half, way.edge);
+    return base + f * (c0 + (crossAt(crossData, hi, off, way.half, way.edge) - c0) * t);
   }
 
   function profile(wayId) {
@@ -2092,8 +2631,131 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
       length: way.length,
       centre: (s) => centreAt(w, s),
       height: (s, x, z) => heightOn(w, s, x, z),
-      ground
+      ground,
+      uncut: uncutAt,
+      covered: (s, x, z) => way.kind === TUNNEL && uncutAt(x, z) - centreAt(w, s) >= TUNNEL_COVER,
+      tunnelHeight: TUNNEL_HEIGHT
     };
+  }
+
+  function uncutAt(x, z) {
+    if (!uncutValues || !coreField.contains(x, z)) {
+      return ground(x, z);
+    }
+    return fieldHeight(coreField, uncutValues, x, z);
+  }
+
+  function lowerAt(field, x, z, target) {
+    const nx = field.nx;
+    const fx = (x - field.minX) / field.cellX;
+    const fz = (z - field.minZ) / field.cellZ;
+    const i = Math.min(nx - 2, Math.max(0, Math.floor(fx)));
+    const j = Math.min(field.nz - 2, Math.max(0, Math.floor(fz)));
+    const a = Math.min(1, Math.max(0, fx - i));
+    const b = Math.min(1, Math.max(0, fz - j));
+    const k0 = j * nx + i;
+    const k2 = k0 + nx + 1;
+    const k1 = b <= a ? k0 + 1 : k0 + nx;
+    const w0 = b <= a ? 1 - a : 1 - b;
+    const w1 = b <= a ? a - b : b - a;
+    const w2 = b <= a ? b : a;
+    const v = field.values;
+    const excess = w0 * v[k0] + w1 * v[k1] + w2 * v[k2] - target;
+    if (!(excess > 0)) {
+      return 0;
+    }
+    const m0 = movable(field, k0) ? w0 : 0;
+    const m1 = movable(field, k1) ? w1 : 0;
+    const m2 = movable(field, k2) ? w2 : 0;
+    const denom = m0 * m0 + m1 * m1 + m2 * m2;
+    if (denom < 1e-6) {
+      return 0;
+    }
+    v[k0] -= (excess * m0) / denom;
+    v[k1] -= (excess * m1) / denom;
+    v[k2] -= (excess * m2) / denom;
+    return excess;
+  }
+
+  function carveTerrain(terrain) {
+    const field = terrain && terrain.core;
+    if (!field || uncutValues || !(field.cellX > 0) || !(field.cellZ > 0)) {
+      return null;
+    }
+    const begun = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    coreField = field;
+    uncutValues = Float32Array.from(field.values);
+    let samples = 0;
+    let cuts = 0;
+    let deepest = 0;
+    for (let w = 0; w < ways.length; w++) {
+      const way = ways[w];
+      if (way.kind === BRIDGE) {
+        continue;
+      }
+      const limit = way.vehicle ? Infinity : FOOT_CARVE;
+      const step = way.vehicle ? CARVE_STEP : CARVE_STEP * 2;
+      const across = Math.max(1, Math.ceil((way.edge * 2) / step));
+      const pts = way.pts;
+      for (let i = 1; i < pts.length; i++) {
+        const ax = pts[i - 1][0];
+        const az = pts[i - 1][1];
+        const dx = pts[i][0] - ax;
+        const dz = pts[i][1] - az;
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-6) {
+          continue;
+        }
+        const ux = dx / len;
+        const uz = dz / len;
+        const steps = Math.ceil(len / step);
+        const last = i === pts.length - 1 ? steps : steps - 1;
+        for (let k = 0; k <= last; k++) {
+          const t = (len * k) / steps;
+          const cx = ax + ux * t;
+          const cz = az + uz * t;
+          if (!field.contains(cx, cz)) {
+            continue;
+          }
+          const s = way.vs[i - 1] + t;
+          const centre = centreAt(w, s);
+          const depth = uncutAt(cx, cz) - centre;
+          if (way.kind === TUNNEL && depth >= TUNNEL_COVER) {
+            continue;
+          }
+          if (depth > limit + way.lift) {
+            continue;
+          }
+          for (let q = 0; q <= across; q++) {
+            const off = -way.edge + (2 * way.edge * q) / across;
+            const x = cx - uz * off;
+            const z = cz + ux * off;
+            if (!field.contains(x, z)) {
+              continue;
+            }
+            const kerb = Math.abs(off) > way.half;
+            const target = heightOn(w, s, x, z) + (kerb ? way.sideLift : way.lift) - CARVE_GAP;
+            const cut = lowerAt(field, x, z, target);
+            samples++;
+            if (cut > 0) {
+              cuts++;
+              deepest = Math.max(deepest, cut);
+            }
+          }
+        }
+      }
+    }
+    let nodes = 0;
+    let volume = 0;
+    for (let k = 0; k < uncutValues.length; k++) {
+      const d = uncutValues[k] - field.values[k];
+      if (d > 1e-4) {
+        nodes++;
+        volume += d;
+      }
+    }
+    const done = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return { samples, cuts, nodes, deepest: Math.round(deepest * 100) / 100, meanDrop: nodes > 0 ? Math.round((volume / nodes) * 100) / 100 : 0, ms: Math.round(done - begun) };
   }
 
   for (const way of ways) {
@@ -2105,6 +2767,14 @@ export function createDriveSurface({ city, groundHeight, rawHeight }) {
   const finished = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return {
     heightAt,
+    bumpAt,
+    roughnessAt,
+    attachWear,
+    probe,
+    carveTerrain,
+    uncutAt,
+    overhangs,
+    nearLayered,
     roadAt,
     profile,
     isBridge,

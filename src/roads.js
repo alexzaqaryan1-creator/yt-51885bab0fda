@@ -1,6 +1,7 @@
 import { resamplePolyline, toPoints, dedupePolyline } from './polygon.js';
-import { emitStrip, emitWall, emitFace, emitSkirt, isClosedPolyline } from './strips.js';
+import { emitStrip, emitWall, emitFace, emitSkirt, isClosedPolyline, pointNormals } from './strips.js';
 import { wayDirection, directionalLanes } from './graph.js';
+import { createRoadWear, wayWear } from './roadwear.js';
 
 const SUBDIVIDE = 8;
 const DASH_PERIOD = 9;
@@ -35,8 +36,25 @@ const PIER_WIDTH_SHARE = 0.6;
 const PIER_FOOTING = 1;
 const SKIRT_GAP = 0.25;
 const SKIRT_DEPTH = 0.3;
+const LANE_STRIP = 3.4;
+const WALL_MIN = 0.7;
+const WALL_FREEBOARD = 0.3;
+const WALL_THICK = 0.35;
+const TUNNEL_SIDE = 0.6;
+const PORTAL_HEAD = 1.4;
+const LIGHT_PERIOD = 7;
 
 export const ROAD_MASK = { carriageway: 1, asphalt: 2, foot: 4, rail: 8 };
+const wallNormals = new WeakMap();
+
+function pointNormalsCached(pts) {
+  let normals = wallNormals.get(pts);
+  if (!normals) {
+    normals = pointNormals(pts);
+    wallNormals.set(pts, normals);
+  }
+  return normals;
+}
 
 const ROAD_STYLE = {
   motorway: { width: 14, sidewalk: 0, surface: 'asphalt' },
@@ -415,6 +433,15 @@ function bandBlocked(index, ids, offsets, x, z, nx, nz) {
   return false;
 }
 
+function bandExtra(extra, offsets, x, z, nx, nz, s, ux, uz) {
+  for (let n = 0; n < offsets.length; n++) {
+    if (extra(x + nx * offsets[n], z + nz * offsets[n], s, ux, uz)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function dashStations(a, b, period, cuts) {
   if (period <= 0 || b.s <= a.s) {
     return;
@@ -428,8 +455,8 @@ function dashStations(a, b, period, cuts) {
   }
 }
 
-function splitBands(pts, clip, bands, period = 0) {
-  if (!clip && period <= 0) {
+function splitBands(pts, clip, bands, period = 0, extra = null) {
+  if (!clip && period <= 0 && !extra) {
     return { pts, filters: bands.map(() => null) };
   }
   const out = [pts[0]];
@@ -450,10 +477,10 @@ function splitBands(pts, clip, bands, period = 0) {
     const ids = clip ? clip.near[i] : [];
     const nx = -dz / len;
     const nz = dx / len;
-    const blockedAt = (band, t) => bandBlocked(clip.index, ids, bands[band], a.x + dx * t, a.z + dz * t, nx, nz);
+    const blockedAt = (band, t) => (ids.length > 0 && bandBlocked(clip.index, ids, bands[band], a.x + dx * t, a.z + dz * t, nx, nz)) || (extra !== null && bandExtra(extra, bands[band], a.x + dx * t, a.z + dz * t, nx, nz, a.s + (b.s - a.s) * t, dx / len, dz / len));
     cuts.length = 0;
     dashStations(a, b, period, cuts);
-    if (ids.length > 0) {
+    if (ids.length > 0 || extra) {
       const steps = Math.max(1, Math.ceil(len / CLIP_SAMPLE));
       for (let band = 0; band < bands.length; band++) {
         previous[band] = blockedAt(band, 0);
@@ -490,7 +517,7 @@ function splitBands(pts, clip, bands, period = 0) {
       const dash = period <= 0 || (a.s + (b.s - a.s) * mid) % period < DASH_ON;
       out.push(t < 1 ? { x: a.x + dx * t, z: a.z + dz * t, s: a.s + (b.s - a.s) * t } : b);
       for (let band = 0; band < bands.length; band++) {
-        keeps[band].push(dash && !(ids.length > 0 && blockedAt(band, mid)) ? 1 : 0);
+        keeps[band].push(dash && !((ids.length > 0 || extra) && blockedAt(band, mid)) ? 1 : 0);
       }
       start = t;
     }
@@ -503,7 +530,7 @@ function splitBands(pts, clip, bands, period = 0) {
 }
 
 function exposure(pts, drape) {
-  if (!drape || drape.bridge) {
+  if (!drape || drape.bridge || drape.tunnel) {
     return null;
   }
   let open = null;
@@ -526,11 +553,11 @@ function combine(open, filter) {
   return (k) => open[k] === 1 && open[k + 1] === 1 && (!filter || filter(k));
 }
 
-function addSidewalks(bucket, terrain, pts, width, sidewalk, near, drape) {
+function addSidewalks(bucket, terrain, pts, width, sidewalk, near, drape, walkTest) {
   const half = width * 0.5;
   const walk = { surface: terrain, drape, lift: SIDEWALK_LIFT, tile: 3 };
   const sides = [1, -1];
-  const split = splitBands(pts, near, sides.map((side) => [side * (half + 0.05), side * (half + sidewalk * 0.5), side * (half + sidewalk - 0.05)]));
+  const split = splitBands(pts, near, sides.map((side) => [side * (half + 0.05), side * (half + sidewalk * 0.5), side * (half + sidewalk - 0.05)]), 0, walkTest ? walkTest(SIDEWALK_LIFT) : null);
   const open = exposure(split.pts, drape);
   sides.forEach((side, n) => {
     const a = side > 0 ? half : -half - sidewalk;
@@ -541,33 +568,54 @@ function addSidewalks(bucket, terrain, pts, width, sidewalk, near, drape) {
   });
 }
 
-function addCarriageway(bucket, terrain, way, owner, pts, width, style, index, near, drape, accept) {
+function wearLanes(way, width) {
+  return Math.max(1, laneCount(way, width), Math.round(width / 3.6));
+}
+
+function addCarriageway(bucket, terrain, way, owner, pts, width, style, index, near, drape, accept, overhang, walkTest) {
   const material = style.surface;
   const strip = { surface: terrain, drape, lift: style.surface === 'asphalt' ? ASPHALT_LIFT : PAVED_LIFT, tile: 4 };
-  const half = width * 0.5;
   if (style.surface === 'asphalt') {
+    strip.u1 = wayWear(way);
+    strip.v1 = wearLanes(way, width) * 64 + Math.min(width * 0.5, 63);
+  }
+  const half = width * 0.5;
+  if (style.surface === 'asphalt' && overhang) {
+    const pieces = Math.max(1, Math.round(width / LANE_STRIP));
+    const step = width / pieces;
+    const bands = [];
+    for (let n = 0; n < pieces; n++) {
+      const a = -half + n * step;
+      bands.push([a + 0.15, a + step * 0.5, a + step - 0.15]);
+    }
+    const split = splitBands(pts, null, bands, 0, overhang(ASPHALT_LIFT));
+    const open = exposure(split.pts, drape);
+    for (let n = 0; n < pieces; n++) {
+      emitStrip(bucket, material, split.pts, -half + n * step, -half + (n + 1) * step, { ...strip, filter: combine(open, split.filters[n]) });
+    }
+  } else if (style.surface === 'asphalt') {
     emitStrip(bucket, material, pts, -half, half, { ...strip, filter: combine(exposure(pts, drape), null) });
   } else {
     const mask = way.cls === 'living_street' ? ROAD_MASK.asphalt : ROAD_MASK.carriageway;
     const edge = Math.max(0, half - 0.05);
-    const split = splitBands(pts, wayClip(index, owner, mask, half + 0.1, pts, accept), [[-edge, 0, edge]]);
+    const split = splitBands(pts, wayClip(index, owner, mask, half + 0.1, pts, accept), [[-edge, 0, edge]], 0, walkTest ? walkTest(PAVED_LIFT) : null);
     emitStrip(bucket, material, split.pts, -half, half, { ...strip, filter: combine(exposure(split.pts, drape), split.filters[0]) });
   }
   if (style.sidewalk > 0) {
-    addSidewalks(bucket, terrain, pts, width, style.sidewalk, near, drape);
+    addSidewalks(bucket, terrain, pts, width, style.sidewalk, near, drape, walkTest);
   }
 }
 
-function emitLines(bucket, material, pts, near, lines, options, period = 0) {
+function emitLines(bucket, material, pts, near, lines, options, period = 0, extra = null) {
   if (lines.length === 0) {
     return;
   }
-  const split = splitBands(pts, near, lines.map(([a, b]) => [(a + b) * 0.5]), period);
+  const split = splitBands(pts, near, lines.map(([a, b]) => [(a + b) * 0.5]), period, extra);
   const open = exposure(split.pts, options.drape);
   lines.forEach(([a, b], n) => emitStrip(bucket, material, split.pts, a, b, { ...options, filter: combine(open, split.filters[n]) }));
 }
 
-function addMarkings(bucket, terrain, way, pts, width, near, drape) {
+function addMarkings(bucket, terrain, way, pts, width, near, drape, overhang) {
   const lanes = laneCount(way, width);
   const half = width * 0.5;
   const line = { surface: terrain, drape, lift: MARKING_LIFT, tile: 4 };
@@ -593,20 +641,39 @@ function addMarkings(bucket, terrain, way, pts, width, near, drape) {
       }
     }
   }
-  emitLines(bucket, 'markingsWhite', pts, near, white, line);
-  emitLines(bucket, 'markingsYellow', pts, near, yellow, line);
-  emitLines(bucket, 'markingsWhite', pts, near, dashes, line, DASH_PERIOD);
+  const extra = overhang ? overhang(MARKING_LIFT) : null;
+  emitLines(bucket, 'markingsWhite', pts, near, white, line, 0, extra);
+  emitLines(bucket, 'markingsYellow', pts, near, yellow, line, 0, extra);
+  emitLines(bucket, 'markingsWhite', pts, near, dashes, line, DASH_PERIOD, extra);
 }
 
-function addDeck(bucket, pts, edge, lift, drape) {
+function addDeck(bucket, pts, half, edge, lift, drape, clip, overhang) {
   const outer = edge + PARAPET_WIDTH;
   const deck = (p, x, z) => drape.height(p.s, x, z);
-  emitStrip(bucket, 'concrete', pts, -outer, outer, { drape, lift: -DECK_DEPTH, tile: 4, facing: -1 });
-  for (const side of [1, -1]) {
-    emitFace(bucket, 'concrete', pts, side * outer, side, (p, x, z) => deck(p, x, z) - DECK_DEPTH, (p, x, z) => deck(p, x, z) + PARAPET_HEIGHT);
-    emitFace(bucket, 'concrete', pts, side * edge, -side, (p, x, z) => deck(p, x, z) + lift, (p, x, z) => deck(p, x, z) + PARAPET_HEIGHT);
-    emitStrip(bucket, 'concrete', pts, side > 0 ? edge : -outer, side > 0 ? outer : -edge, { drape, lift: PARAPET_HEIGHT, tile: 2 });
-  }
+  const sides = [1, -1];
+  const walkBands = sides.map((side) => [side * (half + 0.05), side * (half + (edge - half) * 0.5), side * (edge - 0.05)]);
+  const narrowable = edge - half > 0.3 && overhang;
+  const bands = sides.map((side) => [side * edge, side * (edge + PARAPET_WIDTH * 0.5), side * outer]);
+  const split = splitBands(pts, clip, narrowable ? bands.concat(walkBands) : bands, 0, narrowable ? overhang(lift) : null);
+  const dp = split.pts;
+  const always = () => true;
+  const never = () => false;
+  sides.forEach((side, n) => {
+    const narrow = narrowable && split.filters[n + 2] ? (k) => !split.filters[n + 2](k) : never;
+    const wide = (k) => !narrow(k);
+    const rail = split.filters[n] || always;
+    const keep = (k) => wide(k) && rail(k);
+    const bare = (k) => wide(k) && !rail(k);
+    const inner = half + 0.05;
+    emitStrip(bucket, 'concrete', dp, side > 0 ? 0 : -outer, side > 0 ? outer : 0, { drape, lift: -DECK_DEPTH, tile: 4, facing: -1, filter: wide });
+    emitStrip(bucket, 'concrete', dp, side > 0 ? 0 : -inner, side > 0 ? inner : 0, { drape, lift: -DECK_DEPTH, tile: 4, facing: -1, filter: narrow });
+    emitFace(bucket, 'concrete', dp, side * outer, side, (p, x, z) => deck(p, x, z) - DECK_DEPTH, (p, x, z) => deck(p, x, z) + PARAPET_HEIGHT, keep);
+    emitFace(bucket, 'concrete', dp, side * outer, side, (p, x, z) => deck(p, x, z) - DECK_DEPTH, (p, x, z) => deck(p, x, z) + lift, bare);
+    emitFace(bucket, 'concrete', dp, side * inner, side, (p, x, z) => deck(p, x, z) - DECK_DEPTH, (p, x, z) => deck(p, x, z) + ASPHALT_LIFT, narrow);
+    emitFace(bucket, 'concrete', dp, side * edge, -side, (p, x, z) => deck(p, x, z) + lift, (p, x, z) => deck(p, x, z) + PARAPET_HEIGHT, keep);
+    emitStrip(bucket, 'concrete', dp, side > 0 ? edge : -outer, side > 0 ? outer : -edge, { drape, lift: PARAPET_HEIGHT, tile: 2, filter: keep });
+    emitStrip(bucket, 'concrete', dp, side > 0 ? edge : -outer, side > 0 ? outer : -edge, { drape, lift, tile: 2, filter: bare });
+  });
 }
 
 function emitPier(bucket, x, z, tx, tz, along, across, bottom, top) {
@@ -675,9 +742,137 @@ function addSkirts(bucket, pts, edge, lift, drape, near) {
   return count;
 }
 
-function addStructures(bucket, pts, edge, lift, drape, near, stats) {
+function addTunnel(bucket, pts, edge, drape, stats) {
+  if (typeof drape.covered !== 'function') {
+    return;
+  }
+  const covered = new Uint8Array(pts.length);
+  let any = false;
+  for (let k = 0; k < pts.length; k++) {
+    covered[k] = drape.covered(pts[k].s, pts[k].x, pts[k].z) ? 1 : 0;
+    any = any || covered[k] === 1;
+  }
+  if (!any) {
+    return;
+  }
+  const inside = (k) => covered[k] === 1 && covered[k + 1] === 1;
+  const top = drape.tunnelHeight || 4.8;
+  const wall = edge + TUNNEL_SIDE;
+  const roof = (p) => Math.min(drape.centre(p.s) + top, Math.max(drape.centre(p.s) + top - 0.5, drape.uncut(p.x, p.z) - 0.3));
+  for (const side of [1, -1]) {
+    emitFace(bucket, 'tunnelWall', pts, side * wall, -side, (p, x, z) => drape.height(p.s, x, z) - 0.3, roof, inside);
+  }
+  emitStrip(bucket, 'tunnelWall', pts, -wall, wall, { heights: pts.map((p) => roof(p)), tile: 4, facing: -1, filter: inside });
+  const lamps = splitBands(pts, null, [[0]], LIGHT_PERIOD);
+  const lit = lamps.filters[0];
+  const lampPts = lamps.pts;
+  const lampCovered = new Uint8Array(lampPts.length);
+  for (let k = 0; k < lampPts.length; k++) {
+    lampCovered[k] = drape.covered(lampPts[k].s, lampPts[k].x, lampPts[k].z) ? 1 : 0;
+  }
+  for (const offset of [-wall * 0.55, wall * 0.55]) {
+    emitStrip(bucket, 'tunnelLight', lampPts, offset - 0.22, offset + 0.22, {
+      heights: lampPts.map((p) => roof(p) - 0.04),
+      tile: 1,
+      facing: -1,
+      filter: (k) => lampCovered[k] === 1 && lampCovered[k + 1] === 1 && (!lit || lit(k))
+    });
+  }
+  for (let k = 0; k < pts.length - 1; k++) {
+    if (covered[k] === covered[k + 1]) {
+      continue;
+    }
+    const at = covered[k] === 1 ? k : k + 1;
+    const p = pts[at];
+    const q = pts[covered[k] === 1 ? k + 1 : k];
+    const len = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+    const fx = (q.x - p.x) / len;
+    const fz = (q.z - p.z) / len;
+    const reach = wall + 0.6;
+    const base = roof(p);
+    const crown = Math.max(base + PORTAL_HEAD, drape.uncut(p.x, p.z) + 0.4);
+    const builder = bucket.part('tunnelWall', p.x, p.z);
+    const lx = p.x - fz * reach;
+    const lz = p.z + fx * reach;
+    const rx = p.x + fz * reach;
+    const rz = p.z - fx * reach;
+    const a = builder.vertex(lx, base, lz, fx, 0, fz, 0, 0);
+    const b = builder.vertex(rx, base, rz, fx, 0, fz, (2 * reach) / 4, 0);
+    const c = builder.vertex(rx, crown, rz, fx, 0, fz, (2 * reach) / 4, (crown - base) / 4);
+    const d = builder.vertex(lx, crown, lz, fx, 0, fz, 0, (crown - base) / 4);
+    builder.quad(a, b, c, d);
+    const g = builder.vertex(lx, crown, lz, 0, 1, 0, 0, 0);
+    const h = builder.vertex(rx, crown, rz, 0, 1, 0, 1, 0);
+    const i = builder.vertex(rx - fx * 0.5, crown, rz - fz * 0.5, 0, 1, 0, 1, 0.2);
+    const j = builder.vertex(lx - fx * 0.5, crown, lz - fz * 0.5, 0, 1, 0, 0, 0.2);
+    builder.quad(g, h, i, j);
+    stats.portals++;
+  }
+  stats.tunnels++;
+}
+
+function addCutWalls(bucket, source, edge, lift, drape, stats, index, owner) {
+  if (typeof drape.uncut !== 'function') {
+    return;
+  }
+  const inners = [edge + 0.05, -(edge + 0.05)];
+  const outers = [edge + 0.05 + WALL_THICK, -(edge + 0.05 + WALL_THICK)];
+  const first = pointNormalsCached(source);
+  let deep = false;
+  for (let k = 0; k < source.length && !deep; k++) {
+    const p = source[k];
+    for (let n = 0; n < 2 && !deep; n++) {
+      const reach = outers[n] + (n === 0 ? 2 : -2);
+      const road = drape.height(p.s, p.x + first.nx[k] * inners[n], p.z + first.nz[k] * inners[n]) + lift;
+      const top = Math.max(drape.uncut(p.x + first.nx[k] * outers[n], p.z + first.nz[k] * outers[n]), drape.uncut(p.x + first.nx[k] * reach, p.z + first.nz[k] * reach)) + WALL_FREEBOARD;
+      deep = top - road > WALL_MIN;
+    }
+  }
+  if (!deep) {
+    return;
+  }
+  const clip = index ? wayClip(index, owner, ROAD_MASK.carriageway, edge + WALL_THICK + 0.5, source, null) : null;
+  const split = splitBands(source, clip, [[inners[0], outers[0]], [inners[1], outers[1]]]);
+  const pts = split.pts;
+  const normals = pointNormalsCached(pts);
+  [1, -1].forEach((side, n) => {
+    const inner = inners[n];
+    const outer = outers[n];
+    const clear = split.filters[n];
+    const tops = new Float64Array(pts.length);
+    const open = new Uint8Array(pts.length);
+    let any = false;
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k];
+      const ox = p.x + normals.nx[k] * outer;
+      const oz = p.z + normals.nz[k] * outer;
+      const road = drape.height(p.s, p.x + normals.nx[k] * inner, p.z + normals.nz[k] * inner) + lift;
+      const top = Math.max(drape.uncut(ox, oz), drape.uncut(p.x + normals.nx[k] * (outer + side * 2), p.z + normals.nz[k] * (outer + side * 2))) + WALL_FREEBOARD;
+      tops[k] = top;
+      if (top - road > WALL_MIN && !(drape.covered && drape.covered(p.s, p.x, p.z))) {
+        open[k] = 1;
+        any = true;
+      }
+    }
+    if (!any) {
+      return;
+    }
+    const filter = (k) => (open[k] === 1 || open[k + 1] === 1) && (!clear || clear(k));
+    const top = (p, x, z) => {
+      const k = p.k;
+      return tops[k];
+    };
+    const indexed = pts.map((p, k) => ({ x: p.x, z: p.z, s: p.s, k }));
+    emitFace(bucket, 'retainWall', indexed, inner, -side, (p, x, z) => drape.height(p.s, x, z) + lift - 0.25, top, filter);
+    emitFace(bucket, 'retainWall', indexed, outer, side, (p, x, z) => Math.min(drape.ground(x, z), drape.height(p.s, x, z)) - 0.3, top, filter);
+    emitStrip(bucket, 'retainWall', indexed, Math.min(inner, outer), Math.max(inner, outer), { heights: Array.from(tops), tile: 2, filter });
+    stats.walls++;
+  });
+}
+
+function addStructures(bucket, pts, edge, lift, drape, near, stats, deckClip, half = edge, overhang = null) {
   if (drape.bridge) {
-    addDeck(bucket, pts, edge, lift, drape);
+    addDeck(bucket, pts, half, edge, lift, drape, deckClip, overhang);
     stats.bridges++;
     stats.piers += addPiers(bucket, pts, edge, drape);
   } else if (!drape.tunnel) {
@@ -717,10 +912,42 @@ function levelMatcher(city, surface) {
   };
 }
 
+function overhangTest(surface, way, pts, drape, reach, mode) {
+  if (!surface || typeof surface.overhangs !== 'function' || !drape) {
+    return null;
+  }
+  if (mode === 0 && (drape.bridge || drape.tunnel || drape.layer < 0)) {
+    return null;
+  }
+  if (mode === 2 && !drape.bridge) {
+    return null;
+  }
+  if (!drape.bridge && !drape.tunnel && drape.layer === 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of pts) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    if (!surface.nearLayered(minX - reach, minZ - reach, maxX + reach, maxZ + reach)) {
+      return null;
+    }
+  }
+  return (lift) => (x, z, s, ux, uz) => surface.overhangs(x, z, drape.height(s, x, z) + lift, way.id, ux, uz, mode);
+}
+
 export function addRoads(city, terrain, bucket, surface = null) {
-  const stats = { roads: 0, markings: 0, rails: 0, bridges: 0, piers: 0, skirts: 0 };
+  const stats = { roads: 0, markings: 0, rails: 0, bridges: 0, piers: 0, skirts: 0, tunnels: 0, portals: 0, walls: 0 };
   const index = roadIndex(city);
   const sameLevel = surface ? levelMatcher(city, surface) : null;
+  const wear = createRoadWear();
+  const visible = surface ? (x, z, y) => Math.abs(surface.heightAt(x, z, y) - y) < 0.03 : () => true;
+  bucket.layouts.asphalt = { ...(bucket.layouts.asphalt || {}), uv1: true };
+  bucket.layouts.roadwear = { ...(bucket.layouts.roadwear || {}), uv1: true };
   for (let owner = 0; owner < city.roads.length; owner++) {
     const way = city.roads[owner];
     const style = roadStyle(way);
@@ -737,15 +964,30 @@ export function addRoads(city, terrain, bucket, surface = null) {
     const width = vehicle ? carriageWidth(way, style) : style.width;
     const marked = vehicle && style !== LINK_STYLE;
     const near = style.sidewalk > 0 || marked ? wayClip(index, owner, ROAD_MASK.carriageway, width * 0.5 + style.sidewalk + 0.1, pts, accept) : null;
-    addCarriageway(bucket, terrain, way, owner, pts, width, style, index, near, drape, accept);
+    const reach = width * 0.5 + style.sidewalk + 2;
+    const overhang = vehicle ? overhangTest(surface, way, pts, drape, reach, 0) : null;
+    const walkTest = overhangTest(surface, way, pts, drape, reach, 1);
+    const deckTest = overhangTest(surface, way, pts, drape, reach, 2);
+    addCarriageway(bucket, terrain, way, owner, pts, width, style, index, near, drape, accept, overhang, walkTest);
     stats.roads++;
+    if (vehicle) {
+      wear.place(bucket, way, pts, width * 0.5, drape, ASPHALT_LIFT, visible, style.sidewalk > 0, wearLanes(way, width));
+    }
     if (marked) {
-      addMarkings(bucket, terrain, way, pts, width, near, drape);
+      addMarkings(bucket, terrain, way, pts, width, near, drape, overhang);
       stats.markings++;
     }
     if (drape) {
       const lift = style.sidewalk > 0 ? SIDEWALK_LIFT : vehicle ? ASPHALT_LIFT : PAVED_LIFT;
-      addStructures(bucket, pts, width * 0.5 + style.sidewalk, lift, drape, near, stats);
+      const edge = width * 0.5 + style.sidewalk;
+      const deckClip = drape.bridge ? wayClip(index, owner, ROAD_MASK.carriageway, edge + PARAPET_WIDTH + 0.2, pts, accept) : null;
+      addStructures(bucket, pts, edge, lift, drape, near, stats, deckClip, width * 0.5, deckTest);
+      if (vehicle && drape.tunnel) {
+        addTunnel(bucket, pts, edge, drape, stats);
+      }
+      if (vehicle && !drape.bridge) {
+        addCutWalls(bucket, pts, edge, lift, drape, stats, index, owner);
+      }
     }
   }
   city.rails.forEach((way, n) => {
@@ -755,5 +997,9 @@ export function addRoads(city, terrain, bucket, surface = null) {
       stats.rails++;
     }
   });
+  stats.wear = { ...wear.stats, features: wear.count };
+  if (surface && typeof surface.attachWear === 'function') {
+    surface.attachWear(wear);
+  }
   return stats;
 }

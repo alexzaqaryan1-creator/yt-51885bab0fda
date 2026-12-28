@@ -120,7 +120,7 @@ function stripVertex(builder, pts, normals, k, offset, options) {
   const x = p.x + normals.nx[k] * d;
   const z = p.z + normals.nz[k] * d;
   const y = baseHeight(pts, k, x, z, options) + (options.lift || 0);
-  return builder.vertex(x, y, z, 0, options.facing === -1 ? -1 : 1, 0, p.s / (options.tile || 4), offset / (options.tile || 4));
+  return builder.vertex(x, y, z, 0, options.facing === -1 ? -1 : 1, 0, p.s / (options.tile || 4), offset / (options.tile || 4), options.u1 || 0, options.v1 || 0);
 }
 
 export function emitStrip(bucket, material, pts, offA, offB, options) {

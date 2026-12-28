@@ -15,6 +15,15 @@ const DOOR_MAX_SPEED = 0.3;
 const KNEEL_TIME = 1.4;
 const BLINK_HZ = 1.5;
 const REVERSE_BEEP_PERIOD = 0.9;
+const ENV_D = 0.2;
+const TEX_AMP = 0.0045;
+const RING_HZ = 9;
+const RING_ZETA = 0.14;
+const HIT_GAP = 0.12;
+const CLIMATE_SET = 22.5;
+const CLIMATE_LEAK = 1 / 700;
+const CLIMATE_AC = 1 / 45;
+const TEMP_TABLE = [[0, 22.5], [3, 21], [5, 20.5], [7, 22.5], [9, 26.5], [11, 30.5], [13, 33.5], [15, 35], [17, 34], [19, 31], [21, 26.5], [22, 24.5], [24, 22.5]];
 
 export const VEHICLE_SPECS = {
   bus: {
@@ -62,7 +71,8 @@ export const VEHICLE_SPECS = {
     lockupMinRpm: 1000,
     unlockRpm: 880,
     governorKmh: 80,
-    reverseKmh: 10,
+    reverseKmh: 8,
+    reverseAccel: 0.6,
     crr: 0.008,
     crrOffRoad: 0.022,
     cda: 6.0,
@@ -92,7 +102,20 @@ export const VEHICLE_SPECS = {
     kneelDrop: 0.06,
     groundLag: 0.05,
     stepReject: 0.6,
-    stepHold: 0.35
+    stepHold: 0.35,
+    heaveHz: 1.15,
+    heaveZeta: 0.3,
+    unsprungFront: 360,
+    unsprungRear: 540,
+    tyreFront: 950000,
+    tyreRear: 1700000,
+    tyreDamping: 1800,
+    springHalfFront: 0.82,
+    springHalfRear: 0.74,
+    antiRoll: 260000,
+    rollDamping: 32000,
+    pitchInertia: 0.62,
+    driverLocal: [-0.72, -4.42]
   }
 };
 
@@ -122,6 +145,43 @@ function finite(v, fallback) {
 
 function expBlend(h, tau) {
   return tau > 0 ? 1 - Math.exp(-h / tau) : 1;
+}
+
+function hash1(n) {
+  let x = Math.imul(n ^ 0x27d4eb2d, 0x165667b1);
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x85ebca6b);
+  x ^= x >>> 13;
+  return ((x >>> 0) / 4294967296) * 2 - 1;
+}
+
+function noise1(x, seed) {
+  const i = Math.floor(x);
+  const f = x - i;
+  const u = f * f * (3 - 2 * f);
+  const a = hash1(i * 7919 + seed);
+  const b = hash1((i + 1) * 7919 + seed);
+  return a + (b - a) * u;
+}
+
+export function outsideTemperature(hours) {
+  const h = ((hours % 24) + 24) % 24;
+  for (let i = 1; i < TEMP_TABLE.length; i++) {
+    if (h <= TEMP_TABLE[i][0]) {
+      const a = TEMP_TABLE[i - 1];
+      const b = TEMP_TABLE[i];
+      return a[1] + (b[1] - a[1]) * ((h - a[0]) / (b[0] - a[0]));
+    }
+  }
+  return TEMP_TABLE[TEMP_TABLE.length - 1][1];
+}
+
+export function solarLoad(hours) {
+  const h = ((hours % 24) + 24) % 24;
+  if (h <= 6 || h >= 20) {
+    return 0;
+  }
+  return Math.sin(((h - 6) / 14) * Math.PI);
 }
 
 export function specFromManifest(kind, manifest) {
@@ -202,6 +262,20 @@ export function createBusPhysics(spec, env = {}) {
   let heightAt = env.heightAt || null;
   let collider = env.collider || null;
   let traffic = env.traffic || null;
+  let roadSurface = env.surface || null;
+  const unsprung = new Float64Array([S.unsprungFront, S.unsprungFront, S.unsprungRear, S.unsprungRear]);
+  const tyreK = new Float64Array([S.tyreFront, S.tyreFront, S.tyreRear, S.tyreRear]);
+  const springLx = new Float64Array([-S.springHalfFront, S.springHalfFront, -S.springHalfRear, S.springHalfRear]);
+  const springLz = new Float64Array([-halfL, -halfL, halfL, halfL]);
+  const unsprungTotal = 2 * (S.unsprungFront + S.unsprungRear);
+  const wheelU = new Float64Array(4);
+  const wheelUV = new Float64Array(4);
+  const roadR = new Float64Array(4);
+  const roadPrev = new Float64Array(4);
+  const tyreF = new Float64Array(4);
+  const hitCool = new Float64Array(4);
+  const wheelDrop = new Float32Array(4);
+  const susp = { z: 0, zv: 0, th: 0, thv: 0, ph: 0, phv: 0, aPrev: 0, jerkF: 0, jerkPeak: 0, accelPeak: 0, ring: 0, ringV: 0, ringRoll: 0, ringRollV: 0, rough: 0, fresh: true };
 
   const state = {
     x: 0,
@@ -268,6 +342,22 @@ export function createBusPhysics(spec, env = {}) {
     brakeLamp: false,
     reversing: false,
     stopRequest: false,
+    heave: 0,
+    heaveVel: 0,
+    bumpPitch: 0,
+    bumpRoll: 0,
+    bumpAccel: 0,
+    bumpJerk: 0,
+    bumpHits: 0,
+    bumpHitLevel: 0,
+    bumpHitWheel: -1,
+    roadRough: 0,
+    shakeY: 0,
+    shakePitch: 0,
+    shakeRoll: 0,
+    wheelDrop,
+    loadPitch: 0,
+    loadRoll: 0,
     time: 0
   };
 
@@ -290,6 +380,178 @@ export function createBusPhysics(spec, env = {}) {
     ratio: 0,
     fromRatio: 0
   };
+
+  function bumpSample(fn, x, z) {
+    const v = fn.call(roadSurface, x, z);
+    return typeof v === 'number' && v === v && v > -0.5 && v < 0.5 ? v : 0;
+  }
+
+  function resetSuspension() {
+    susp.z = 0;
+    susp.zv = 0;
+    susp.th = 0;
+    susp.thv = 0;
+    susp.ph = 0;
+    susp.phv = 0;
+    susp.aPrev = 0;
+    susp.jerkF = 0;
+    susp.jerkPeak = 0;
+    susp.accelPeak = 0;
+    susp.ring = 0;
+    susp.ringV = 0;
+    susp.ringRoll = 0;
+    susp.ringRollV = 0;
+    susp.fresh = true;
+    wheelU.fill(0);
+    wheelUV.fill(0);
+    roadR.fill(0);
+    roadPrev.fill(0);
+    tyreF.fill(0);
+    hitCool.fill(0);
+    wheelDrop.fill(0);
+  }
+
+  function suspensionStep(h, speed) {
+    const surf = roadSurface;
+    const bump = surf && typeof surf.bumpAt === 'function' ? surf.bumpAt : null;
+    const roughFn = surf && typeof surf.roughnessAt === 'function' ? surf.roughnessAt : null;
+    const s = Math.sin(state.heading);
+    const c = Math.cos(state.heading);
+    const fx = s;
+    const fz = -c;
+    const drop = S.wheelRadius - Math.sqrt(S.wheelRadius * S.wheelRadius - ENV_D * ENV_D);
+    let rough = 0;
+    if (roughFn) {
+      const fr = roughFn.call(surf, state.x + fx * halfL, state.z + fz * halfL);
+      const rr = roughFn.call(surf, state.x - fx * halfL, state.z - fz * halfL);
+      rough = clamp(finite(fr, 0) * 0.5 + finite(rr, 0) * 0.5, 0, 1);
+    }
+    susp.rough += (rough - susp.rough) * expBlend(h, 0.15);
+    const odo = state.odometer;
+    for (let i = 0; i < 4; i++) {
+      const lx = wheelLocal[i * 2];
+      const lz = wheelLocal[i * 2 + 1];
+      const wx = state.x + c * lx - s * lz;
+      const wz = state.z + s * lx + c * lz;
+      let r = 0;
+      if (bump) {
+        const b0 = bumpSample(bump, wx, wz);
+        const b1 = bumpSample(bump, wx + fx * ENV_D, wz + fz * ENV_D) - drop;
+        const b2 = bumpSample(bump, wx - fx * ENV_D, wz - fz * ENV_D) - drop;
+        r = b0 > b1 ? (b0 > b2 ? b0 : b2) : b1 > b2 ? b1 : b2;
+      }
+      if (susp.rough > 0.001) {
+        const along = odo - lz;
+        r += susp.rough * TEX_AMP * (noise1(along * 1.7, i * 131 + 17) * 0.65 + noise1(along * 0.45, i * 71 + 5) * 0.35);
+      }
+      roadPrev[i] = susp.fresh ? r : roadR[i];
+      roadR[i] = r;
+      if (susp.fresh) {
+        wheelU[i] = r;
+        wheelUV[i] = 0;
+      }
+    }
+    susp.fresh = false;
+    const ms = Math.max(4000, state.mass - unsprungTotal);
+    const corner = ms * 0.25;
+    const wh = 2 * Math.PI * S.heaveHz;
+    const kS = corner * wh * wh;
+    const cS = 2 * S.heaveZeta * Math.sqrt(kS * corner);
+    const iPitch = ms * (S.length * S.length / 12) * S.pitchInertia;
+    const iRoll = ms * (S.width * S.width + S.height * S.height) / 12;
+    let fz0 = 0;
+    let mPitch = 0;
+    let mRoll = 0;
+    for (let i = 0; i < 4; i++) {
+      const lx = springLx[i];
+      const lz = springLz[i];
+      const zb = susp.z - lz * susp.th + lx * susp.ph;
+      const zbv = susp.zv - lz * susp.thv + lx * susp.phv;
+      const fsus = kS * (wheelU[i] - zb) + cS * (wheelUV[i] - zbv);
+      const rv = (roadR[i] - roadPrev[i]) / h;
+      const fStatic = (corner + unsprung[i]) * G;
+      let ft = tyreK[i] * (roadR[i] - wheelU[i]) + S.tyreDamping * (rv - wheelUV[i]);
+      if (ft < -fStatic) {
+        ft = -fStatic;
+      }
+      tyreF[i] = ft;
+      wheelUV[i] += h * (ft - fsus) / unsprung[i];
+      wheelU[i] += h * wheelUV[i];
+      if (!(Math.abs(wheelU[i]) < 0.4)) {
+        wheelU[i] = clamp(finite(wheelU[i], 0), -0.4, 0.4);
+        wheelUV[i] = 0;
+      }
+      fz0 += fsus;
+      mPitch += fsus * -lz;
+      mRoll += fsus * lx;
+      hitCool[i] = Math.max(0, hitCool[i] - h);
+      const level = Math.abs(ft) / fStatic - 0.35;
+      if (level > 0.12 && hitCool[i] <= 0) {
+        hitCool[i] = HIT_GAP;
+        state.bumpHits++;
+        state.bumpHitLevel = Math.max(state.bumpHitLevel, clamp(level, 0, 1.5));
+        state.bumpHitWheel = i;
+        const kick = clamp(level, 0, 1.2) * (0.5 + 0.5 * clamp(speed / 10, 0, 1));
+        susp.ringV += (i < 2 ? -1 : -0.7) * kick * 0.55;
+        susp.ringRollV += (i % 2 === 0 ? 1 : -1) * kick * 0.12;
+      }
+    }
+    mRoll -= S.antiRoll * susp.ph + S.rollDamping * susp.phv;
+    const az = fz0 / ms;
+    const ath = mPitch / iPitch;
+    const aph = mRoll / iRoll;
+    susp.zv += h * az;
+    susp.thv += h * ath;
+    susp.phv += h * aph;
+    susp.z += h * susp.zv;
+    susp.th += h * susp.thv;
+    susp.ph += h * susp.phv;
+    if (!(Math.abs(susp.z) < 0.25) || !(Math.abs(susp.th) < 0.08) || !(Math.abs(susp.ph) < 0.08)) {
+      susp.z = clamp(finite(susp.z, 0), -0.25, 0.25);
+      susp.th = clamp(finite(susp.th, 0), -0.08, 0.08);
+      susp.ph = clamp(finite(susp.ph, 0), -0.08, 0.08);
+      susp.zv = 0;
+      susp.thv = 0;
+      susp.phv = 0;
+    }
+    const dl = S.driverLocal;
+    const aDriver = az - dl[1] * ath + dl[0] * aph;
+    const aRear = az - halfL * 1.4 * ath;
+    const aV = Math.sqrt(aDriver * aDriver + az * az + aRear * aRear) * 0.577;
+    const jerkRaw = Math.abs(aV - susp.aPrev) / h;
+    susp.aPrev = aV;
+    susp.jerkF += (jerkRaw - susp.jerkF) * expBlend(h, 0.04);
+    susp.jerkPeak = Math.max(susp.jerkF, susp.jerkPeak * Math.exp(-h / 0.5));
+    susp.accelPeak = Math.max(aV, susp.accelPeak * Math.exp(-h / 0.5));
+    const wr = 2 * Math.PI * RING_HZ;
+    const texture = susp.rough * clamp(speed / 12, 0, 1.4);
+    const buzz = texture * 0.0016 * noise1(state.time * 23, 911);
+    susp.ringV += h * (-wr * wr * (susp.ring - buzz) - 2 * RING_ZETA * wr * susp.ringV);
+    susp.ring += h * susp.ringV;
+    susp.ringRollV += h * (-wr * wr * susp.ringRoll - 2 * RING_ZETA * wr * susp.ringRollV);
+    susp.ringRoll += h * susp.ringRollV;
+    if (!(Math.abs(susp.ring) < 0.05)) {
+      susp.ring = 0;
+      susp.ringV = 0;
+    }
+    if (!(Math.abs(susp.ringRoll) < 0.05)) {
+      susp.ringRoll = 0;
+      susp.ringRollV = 0;
+    }
+    for (let i = 0; i < 4; i++) {
+      wheelDrop[i] = wheelU[i];
+    }
+    state.heave = susp.z;
+    state.heaveVel = susp.zv;
+    state.bumpPitch = susp.th;
+    state.bumpRoll = susp.ph;
+    state.bumpAccel = susp.accelPeak;
+    state.bumpJerk = susp.jerkPeak;
+    state.roadRough = susp.rough;
+    state.shakeY = susp.ring;
+    state.shakePitch = susp.ring * 0.06;
+    state.shakeRoll = susp.ringRoll * 0.12;
+  }
 
   function sampleHeight(x, z, hint) {
     const fallback = typeof hint === 'number' && hint === hint ? hint : 0;
@@ -355,6 +617,8 @@ export function createBusPhysics(spec, env = {}) {
     state.steerAngle = 0;
     state.bodyPitch = 0;
     state.bodyRoll = 0;
+    state.loadPitch = 0;
+    state.loadRoll = 0;
     state.lockup = false;
     state.collided = false;
     state.brakePressure = 0;
@@ -373,6 +637,7 @@ export function createBusPhysics(spec, env = {}) {
     state.accel = 0;
     state.latAccel = 0;
     state.jerk = 0;
+    resetSuspension();
   }
 
   function engineTorqueMax(omega) {
@@ -531,8 +796,9 @@ export function createBusPhysics(spec, env = {}) {
       fuel *= clamp(1 - (omegaE - limiterOmega) / 8, 0, 1);
     }
     const governor = (state.gearIndex < 0 ? S.reverseKmh : S.governorKmh) / KMH;
-    if (state.gearIndex !== 0 && speed0 > governor - 1.5) {
-      fuel = Math.min(fuel, Math.max(idleNeed, clamp((governor - speed0) / 1.2, 0, 1)));
+    const band = state.gearIndex < 0 ? 0.7 : 1.5;
+    if (state.gearIndex !== 0 && speed0 > governor - band) {
+      fuel = Math.min(fuel, Math.max(idleNeed, clamp((governor - speed0) / (band * 0.8), 0, 1)));
     }
     if (state.shifting && state.gearIndex > 0) {
       fuel = Math.max(idleNeed, fuel * 0.5);
@@ -555,7 +821,7 @@ export function createBusPhysics(spec, env = {}) {
     if (ratio !== 0) {
       const gearLimit = state.gearIndex > 0 ? S.gearTorqueLimit[state.gearIndex - 1] : 0.8;
       const resist = Math.max(0, rollForce + aero * Math.sign(ratio) - gradeForce * Math.sign(ratio));
-      const allowedForce = m * S.accelLimit + resist;
+      const allowedForce = m * (state.gearIndex < 0 ? S.reverseAccel : S.accelLimit) + resist;
       const allowedTurbine = allowedForce * r / (absRatio * S.efficiency);
       let tr = 1;
       if (!state.lockup) {
@@ -753,10 +1019,13 @@ export function createBusPhysics(spec, env = {}) {
     const z2 = 2 * S.suspensionDamping;
     const pitchTarget = S.pitchGain * clamp(sim.accelFilt, -10, 10);
     const rollTarget = S.rollGain * clamp(state.latAccel, -10, 10);
-    sim.pitchVel += h * (wp * wp * (pitchTarget - state.bodyPitch) - z2 * wp * sim.pitchVel);
-    state.bodyPitch += h * sim.pitchVel;
-    sim.rollVel += h * (wr * wr * (rollTarget - state.bodyRoll) - z2 * wr * sim.rollVel);
-    state.bodyRoll += h * sim.rollVel;
+    sim.pitchVel += h * (wp * wp * (pitchTarget - state.loadPitch) - z2 * wp * sim.pitchVel);
+    state.loadPitch += h * sim.pitchVel;
+    sim.rollVel += h * (wr * wr * (rollTarget - state.loadRoll) - z2 * wr * sim.rollVel);
+    state.loadRoll += h * sim.rollVel;
+    suspensionStep(h, Math.abs(v1));
+    state.bodyPitch = state.loadPitch + state.bumpPitch;
+    state.bodyRoll = state.loadRoll + state.bumpRoll;
     const kneelTarget = doorsActive && speed0 < 0.5 ? 1 : 0;
     state.kneel = clamp(state.kneel + Math.sign(kneelTarget - state.kneel) * h / KNEEL_TIME, 0, 1);
     if (Math.abs(kneelTarget - state.kneel) < h / KNEEL_TIME) {
@@ -791,6 +1060,9 @@ export function createBusPhysics(spec, env = {}) {
     requestGear,
     setHeightSampler(fn) {
       heightAt = fn;
+    },
+    setSurface(surface) {
+      roadSurface = surface || null;
     },
     setCollider(c) {
       collider = c;
@@ -830,7 +1102,7 @@ function blankControls() {
 export async function createPlayerVehicle(world, kind = 'bus') {
   const vehicleKind = VEHICLE_SPECS[kind] ? kind : 'bus';
   const spec = specFromManifest(vehicleKind, world && world.assetsManifest);
-  const physics = createBusPhysics(spec, { heightAt: surfaceSampler(world) });
+  const physics = createBusPhysics(spec, { heightAt: surfaceSampler(world), surface: world && world.surface ? world.surface : null });
   const state = physics.state;
   let collider = null;
   try {
@@ -841,6 +1113,20 @@ export async function createPlayerVehicle(world, kind = 'bus') {
   physics.setCollider(collider);
   const model = await createBusModel(world, vehicleKind, spec);
   const object3d = model.object3d;
+  const wheelNodes = [];
+  const wheelBaseY = new Float64Array(4);
+  ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'].forEach((name, i) => {
+    const node = object3d.getObjectByName(name);
+    wheelNodes.push(node || null);
+    wheelBaseY[i] = node ? node.position.y : 0;
+  });
+  state.ac = false;
+  state.windowsOpen = false;
+  state.outsideTemp = 30;
+  state.cabinTemp = 30;
+  state.feelsTemp = 30;
+  state.acLoad = 0;
+  state.windowAir = 0;
   const idle = blankControls();
   const lightsManual = { head: null, brake: false, indL: false, indR: false, hazard: false };
   const doorOut = [];
@@ -884,6 +1170,56 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     snapshot();
     applyPose(1);
     updateRoad(true);
+    settleClimate();
+  }
+
+  function clockHours() {
+    return world && world.clock && typeof world.clock.hours === 'number' ? world.clock.hours : 13;
+  }
+
+  function outsideAt(hours) {
+    const base = outsideTemperature(hours);
+    const w = world && world.weather;
+    const t = w && typeof w.temperature === 'function' ? w.temperature(base) : base;
+    return Number.isFinite(t) ? t : base;
+  }
+
+  function heatExcess(hours) {
+    return solarLoad(hours) * 3.6 + state.passengers * 0.035 + 0.8;
+  }
+
+  function settleClimate() {
+    const hours = clockHours();
+    const outside = outsideAt(hours);
+    state.outsideTemp = outside;
+    state.cabinTemp = outside + heatExcess(hours) + (state.ac ? -8 : 0);
+    if (state.ac) {
+      state.cabinTemp = Math.max(CLIMATE_SET + 1, state.cabinTemp);
+    }
+    state.feelsTemp = state.cabinTemp;
+  }
+
+  function updateClimate(dt) {
+    if (!(dt > 0)) {
+      return;
+    }
+    const hours = clockHours();
+    const outside = outsideAt(hours);
+    state.outsideTemp = outside;
+    const gain = heatExcess(hours) * CLIMATE_LEAK;
+    const v = state.speed;
+    const windows = state.windowsOpen ? 1 : 0;
+    const doors = clamp(state.doorProgress, 0, 1);
+    const exchange = CLIMATE_LEAK + windows * (1 / 110 + clamp(Math.abs(v) / 12, 0, 1.5) / 45) + doors * (1 / 70);
+    const acPower = state.ac ? CLIMATE_AC * (1 - 0.65 * windows) * (1 - 0.4 * doors) : 0;
+    const t0 = state.cabinTemp;
+    const dT = exchange * (outside - t0) + gain + acPower * (CLIMATE_SET - t0);
+    state.cabinTemp = t0 + clamp(dT * dt, -2, 2);
+    state.acLoad = state.ac ? clamp(0.35 + (state.cabinTemp - CLIMATE_SET) / 10, 0.35, 1) : 0;
+    state.windowAir = windows * clamp(v / 14, 0, 1.2);
+    const chill = windows * Math.min(4.2, Math.sqrt(Math.abs(v)) * 1.15);
+    const draft = state.ac ? 0.6 : 0;
+    state.feelsTemp = state.cabinTemp - chill - draft;
   }
 
   function setDoors(open, mask) {
@@ -1008,6 +1344,27 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     if (controls.lights) {
       lightsManual.head = !state.headlights;
     }
+    if (controls.acToggle) {
+      state.ac = !state.ac;
+    }
+    if (controls.windowToggle) {
+      state.windowsOpen = !state.windowsOpen;
+    }
+  }
+
+  function applySuspension() {
+    const pivot = model.bodyPivot;
+    if (pivot) {
+      pivot.position.y += state.heave + state.shakeY;
+      pivot.rotation.x += state.shakePitch;
+      pivot.rotation.z += state.shakeRoll;
+    }
+    for (let i = 0; i < 4; i++) {
+      const node = wheelNodes[i];
+      if (node) {
+        node.position.y = wheelBaseY[i] + state.wheelDrop[i];
+      }
+    }
   }
 
   function update(dt, controls) {
@@ -1025,6 +1382,7 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     }
     accumulator += frame;
     let steps = 0;
+    state.bumpHitLevel = 0;
     while (accumulator >= PHYSICS_STEP - 1e-9 && steps < MAX_STEPS) {
       snapshot();
       physics.step(PHYSICS_STEP, c);
@@ -1045,7 +1403,9 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     }
     applyPose(accumulator / PHYSICS_STEP);
     updateLights(frame);
+    updateClimate(frame);
     model.update(frame, state, doorMask);
+    applySuspension();
   }
 
   function doorWorldPositions(out) {
@@ -1122,6 +1482,15 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     setGear(gear) {
       return physics.requestGear(gear);
     },
+    setClimate(climate) {
+      if (climate && typeof climate === 'object') {
+        if ('ac' in climate) state.ac = !!climate.ac;
+        if ('windowsOpen' in climate) state.windowsOpen = !!climate.windowsOpen;
+        if (Number.isFinite(climate.cabinTemp)) state.cabinTemp = climate.cabinTemp;
+      }
+      return { ac: state.ac, windowsOpen: state.windowsOpen, cabinTemp: state.cabinTemp, outsideTemp: state.outsideTemp, feelsTemp: state.feelsTemp };
+    },
+    cabin: null,
     attach({ net: nextNet, traffic: nextTraffic } = {}) {
       if (nextNet !== undefined) net = nextNet;
       if (nextTraffic !== undefined) traffic = nextTraffic;
@@ -1136,6 +1505,8 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       o.y = state.y;
       o.z = state.z;
       o.heading = state.heading;
+      o.cx = state.x - Math.sin(state.heading) * (spec.bodyCentreZ || 0);
+      o.cz = state.z + Math.cos(state.heading) * (spec.bodyCentreZ || 0);
       o.speed = state.speed;
       o.length = spec.length;
       o.width = spec.width;

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { isVehicleWay, wayDirection } from '../graph.js';
 import { roadStyle, carriageWidth } from '../roads.js';
-import { t, formatAmd, routeEnds, routeMode, stopNameEn } from './i18n.js';
+import { t, formatAmd, routeEnds, routeMode, stopNameEn, getLang, line, lineCount, PLACES } from './i18n.js';
+import { createDialogue, NOOP_CABIN, shortName } from './dialogue.js';
+import { toLocal } from '../geo.js';
 
 export const FARE_AMD = 150;
 export const FINES = {
@@ -33,11 +35,17 @@ const DOOR_SPEED = 5 / 3.6;
 const SKIP_MARGIN = 6;
 const OFF_ROUTE_DIST = 24;
 const ON_ROUTE_DIST = 14;
-const SPEED_MARGIN_KMH = 10;
+const SPEED_MARGIN_KMH = 5;
 const SPEED_HIGH_KMH = 30;
-const SPEED_HOLD = 1.5;
+const SPEED_HOLD = 3;
 const SPEED_REPEAT = 20;
+const SPEED_LIMIT_GRACE = 5;
 const COLLISION_COOLDOWN = 3;
+const FAULT_SPEED = 1;
+const FAULT_CROSS = 0.6;
+const COMFORT_RECOVER = 0.5;
+const COMFORT_SETTLE = 2.5;
+const COMFORT_HIT = 8;
 const LANE_PERIOD = 0.05;
 const LIMIT_PERIOD = 0.25;
 const WAITING_PERIOD = 0.25;
@@ -81,6 +89,25 @@ const GIVEWAY_MAX = 8;
 const GIVEWAY_IDS = 1024;
 const CONFLICT_STRIDE = 7;
 const CONFLICT_DIVERGE = 3;
+const BUMP_COMFORT_ACCEL = 1.3;
+const BUMP_COMFORT_JERK = 30;
+const HEAT_FEELS = 29;
+const COLD_FEELS = 19;
+const CLIMATE_RATE = 0.006;
+const ASK_CHANCE = 0.35;
+const ASK_FIRST_CHANCE = 0.85;
+const ASK_NUMBER = 0.22;
+const ASK_DELAY = 1.1;
+const ASK_NUDGE = 7;
+const ASK_TIMEOUT = 14;
+const ASK_REPLY = 1.0;
+const ASK_BOARD_WAIT = 9;
+const ASK_PENALTY = 4;
+const ASK_BUF = 24;
+const ASK_HEAD = 1.72;
+const VIA_MIN = 120;
+const ANCHOR_RADIUS = 320;
+const OPEN_DOOR_WAIT = 6;
 
 const PENDING = 0;
 const SERVING = 1;
@@ -323,9 +350,9 @@ export function deltaScore(delta) {
   return 1;
 }
 
-export function scoreTrip({ okStops, totalStops, punctuality, comfort, violations, result }) {
+export function scoreTrip({ okStops, totalStops, punctuality, comfort, violations, result, service = 0 }) {
   const served = totalStops > 0 ? (100 * okStops) / totalStops : 100;
-  let penalty = 0;
+  let penalty = Number.isFinite(service) ? Math.max(0, service) : 0;
   for (const v of violations) {
     penalty += VIOLATION_SCORE[v.kind] || 5;
   }
@@ -652,6 +679,14 @@ export function createSession(world, options = {}) {
   }
 
   const turns = findTurns(geom, info);
+  const anchorLocal = PLACES.map((p) => (p.anchor ? toLocal(p.anchor[0], p.anchor[1]) : null));
+  const otherRefs = [];
+  for (const r of world && world.routes ? (Array.isArray(world.routes) ? world.routes : world.routes.routes || []) : []) {
+    const ref = String(r.ref || '');
+    if (ref && ref !== String(route.ref) && !otherRefs.includes(ref)) {
+      otherRefs.push(ref);
+    }
+  }
 
   const state = {
     nextStop: stopCount > 0 ? 0 : -1,
@@ -703,6 +738,8 @@ export function createSession(world, options = {}) {
     comfortNow: 0,
     doorsOpen: false,
     signal: null,
+    asker: null,
+    serviceErrors: 0,
     records
   };
 
@@ -746,6 +783,7 @@ export function createSession(world, options = {}) {
   let py = 0;
   let ph = 0;
   let speed = 0;
+  let yawRate = 0;
   let doorsOpen = false;
   let prevDoorsOpen = false;
   let progress = 0;
@@ -762,6 +800,9 @@ export function createSession(world, options = {}) {
   let speedingTimer = 0;
   let speedingActive = false;
   let speedWarnTimer = 0;
+  let limitGrace = 0;
+  let prevLimit = 0;
+  let comfortSettle = COMFORT_SETTLE;
   let collisionCooldown = 0;
   let prevCollided = false;
   let doorViolationActive = false;
@@ -787,6 +828,23 @@ export function createSession(world, options = {}) {
   let punctualityCount = 0;
   let initialOnBoard = 0;
   let okStops = 0;
+  let servicePenalty = 0;
+  let cabinSynced = null;
+  let cabinCount = -1;
+  let openDoorTimer = 0;
+  let prevDoorTarget = false;
+  let askCount = 0;
+  let askRefresh = 0;
+  const askBuf = [];
+  for (let i = 0; i < ASK_BUF; i++) {
+    askBuf.push({ x: 0, y: 0, z: 0, id: -1, asker: false });
+  }
+  let boardEscape = null;
+  const asker = { active: false, phase: '', stop: -1, stopId: null, person: -1, real: false, marked: false, x: 0, y: 0, z: 0, kind: '', place: null, served: false, options: null, correctKey: 0, chosen: 0, t: 0, nudged: false, theirs: false, variant: 0, category: '', outcome: '', wrong: false, boardedAt: -1 };
+  const askerView = { pending: false, kind: '', correctKey: 0, age: 0, options: 0, stop: -1 };
+  const followUps = [];
+  const events = [];
+  const dialogue = createDialogue(world, { bus, audio, root: hud && hud.root ? hud.root : null, cabin: () => cabinRef() });
 
   const group = new THREE.Group();
   group.name = 'transit-guidance';
@@ -1001,6 +1059,7 @@ export function createSession(world, options = {}) {
     py = Number.isFinite(bs.y) ? bs.y : py;
     ph = Number.isFinite(bs.heading) ? bs.heading : ph;
     speed = Number.isFinite(bs.speed) ? bs.speed : 0;
+    yawRate = Number.isFinite(bs.yawRate) ? bs.yawRate : 0;
     doorsOpen = bs.doorsOpen === true || (Number.isFinite(bs.doorProgress) && bs.doorProgress > 0.15);
     return bs;
   }
@@ -1043,14 +1102,15 @@ export function createSession(world, options = {}) {
     }
   }
 
-  function addViolation(kind, amount) {
+  function addViolation(kind, amount, detail) {
     const fine = Number.isFinite(amount) ? amount : FINES[kind] || 0;
-    const record = { kind, fine, time, clock: state.clock, x: px, z: pz, s: progress, stop: state.nextStop };
+    const record = { kind, fine, time, clock: state.clock, x: px, z: pz, s: progress, stop: state.nextStop, detail: detail || '' };
     state.violations.push(record);
     state.fines += fine;
     state.money = state.earnings - state.fines;
     if (hud && typeof hud.toast === 'function') {
-      hud.toast(t('toast.fine', { what: t(`v.${kind}`), amount: formatAmd(fine) }), 'fine');
+      const what = detail ? `${t(`v.${kind}`)} (${detail})` : t(`v.${kind}`);
+      hud.toast(t('toast.fine', { what, amount: formatAmd(fine) }), 'fine');
     }
     if (typeof options.onViolation === 'function') {
       options.onViolation(record);
@@ -1093,11 +1153,47 @@ export function createSession(world, options = {}) {
     }
   }
 
+  function cabinRef() {
+    const c = options.cabin || (bus && bus.cabin) || (world && world.cabin) || null;
+    return c && typeof c.setCount === 'function' ? c : NOOP_CABIN;
+  }
+
+  function syncCabin() {
+    const c = cabinRef();
+    if (c !== cabinSynced || cabinCount !== state.onBoard) {
+      cabinSynced = c;
+      cabinCount = state.onBoard;
+      try {
+        c.setCount(state.onBoard);
+      } catch (error) {
+        console.warn('transit: cabin.setCount failed', error);
+      }
+    }
+  }
+
   function setPassengers() {
     if (bus && typeof bus.setPassengers === 'function') {
       bus.setPassengers(state.onBoard);
     }
+    syncCabin();
   }
+
+  function speak(category, opts) {
+    return dialogue.say(category, opts || {});
+  }
+
+  function doorPoint(index, out, lift) {
+    const doors = doorPositions();
+    const d = doors[clamp(index, 0, doors.length - 1)];
+    const fx = Math.sin(ph);
+    const fz = -Math.cos(ph);
+    out.x = d.x + -fz * 0.7;
+    out.z = d.z + fx * 0.7;
+    out.y = py + (lift === undefined ? ASK_HEAD : lift);
+    return out;
+  }
+
+  const speakPoint = { x: 0, y: 0, z: 0 };
 
   function setStopRequest(on) {
     const was = state.stopRequested;
@@ -1168,6 +1264,13 @@ export function createSession(world, options = {}) {
     requested[i] = 1;
     setStopRequest(false);
     setPassengers();
+    if (alight > 0 && rng() < 0.75) {
+      events.push({ at: time + 1.3 + rng() * 0.8, category: 'thanks', stop: i, door: alight > 2 ? 1 : 0 });
+      if (alight >= 4 && rng() < 0.45) {
+        events.push({ at: time + 3.2 + rng() * 1.5, category: 'thanks', stop: i, door: 2 });
+      }
+    }
+    planAsk(i);
     exchangePhase = alight > 0 ? 'alighting' : i === last ? 'done' : 'boarding';
     if (crowd && typeof crowd.board === 'function') {
       runCrowdExchange(i, alight, exchangeToken);
@@ -1190,6 +1293,9 @@ export function createSession(world, options = {}) {
     state.onBoard++;
     state.carried++;
     boardedHere++;
+    if (boardedHere === 1 && rng() < 0.3 && !(asker.active && asker.stop === i)) {
+      events.push({ at: time + 0.4, category: 'hello', stop: i });
+    }
     records[i].boarded++;
     state.earnings += FARE_AMD;
     state.money = state.earnings - state.fines;
@@ -1219,7 +1325,7 @@ export function createSession(world, options = {}) {
         exchangePhase = 'boarding';
         const room = capacity - state.onBoard;
         if (room > 0) {
-          await crowd.board(stopRef(i), doorCopy(), room, () => onBoardOne(i, token));
+          await boardWithEscape(crowd.board(stopRef(i), doorCopy(), room, () => onBoardOne(i, token)), i);
         }
       }
     } catch (error) {
@@ -1229,6 +1335,59 @@ export function createSession(world, options = {}) {
     }
     if (!disposed && token === exchangeToken) {
       finishExchange(i, token);
+    }
+  }
+
+  function boardWithEscape(promise, i) {
+    if (!crowd || typeof crowd.waitingPeople !== 'function') {
+      return promise;
+    }
+    return new Promise((resolve) => {
+      const e = { stopId: stopRef(i).id, quiet: 0, timer: 0, done: false, finish: null };
+      e.finish = (value) => {
+        if (e.done) {
+          return;
+        }
+        e.done = true;
+        if (boardEscape === e) {
+          boardEscape = null;
+        }
+        resolve(value);
+      };
+      boardEscape = e;
+      promise.then(e.finish, () => e.finish(0));
+    });
+  }
+
+  function updateBoardEscape(dt) {
+    const e = boardEscape;
+    if (!e) {
+      return;
+    }
+    e.timer -= dt;
+    if (e.timer > 0) {
+      return;
+    }
+    e.timer = 0.25;
+    let n = 0;
+    try {
+      n = crowd.waitingPeople(e.stopId, askBuf) | 0;
+    } catch (error) {
+      boardEscape = null;
+      return;
+    }
+    let askers = 0;
+    let others = 0;
+    for (let k = 0; k < n && k < askBuf.length; k++) {
+      if (askBuf[k].asker) {
+        askers++;
+      } else {
+        others++;
+      }
+    }
+    e.quiet = askers > 0 && others === 0 ? e.quiet + 0.25 : 0;
+    if (e.quiet >= 1) {
+      e.finish(0);
     }
   }
 
@@ -1308,6 +1467,10 @@ export function createSession(world, options = {}) {
     }
     serviceStop = -1;
     exchangePhase = '';
+    if (asker.active && asker.stop === i) {
+      finishAsk(false);
+    }
+    releaseAsker(i);
     advanceStop(i + 1);
     if (i === last) {
       finish('completed', '');
@@ -1323,6 +1486,9 @@ export function createSession(world, options = {}) {
     state.skippedCount++;
     const waiting = waitingAt(i);
     const leaving = i === last ? state.onBoard : alightAt[i];
+    if (leaving > 0 && state.onBoard > 0) {
+      speak('missed', { force: true, priority: 3 });
+    }
     if (waiting > 0 || leaving > 0) {
       addViolation('skippedStop');
     } else {
@@ -1458,19 +1624,540 @@ export function createSession(world, options = {}) {
   }
 
   function trackComfort(dt, bs) {
+    if (!(dt > 0) || dt > 0.1) {
+      return;
+    }
+    if (comfortSettle > 0) {
+      comfortSettle -= dt;
+      aSmooth = 0;
+      latSmooth = 0;
+      jerkSmooth = 0;
+      state.comfortNow = 0;
+      return;
+    }
     const k = 1 - Math.exp(-dt / 0.15);
     const kj = 1 - Math.exp(-dt / 0.3);
-    const a = Number.isFinite(bs.accel) ? bs.accel : 0;
-    const lat = Number.isFinite(bs.latAccel) ? bs.latAccel : 0;
-    const jerk = Number.isFinite(bs.jerk) ? bs.jerk : 0;
+    const a = Number.isFinite(bs.accel) ? clamp(bs.accel, -12, 12) : 0;
+    const lat = Number.isFinite(bs.latAccel) ? clamp(bs.latAccel, -12, 12) : 0;
+    const jerk = Number.isFinite(bs.jerk) ? clamp(bs.jerk, -40, 40) : 0;
     aSmooth += (a - aSmooth) * k;
     latSmooth += (lat - latSmooth) * k;
     jerkSmooth += (jerk - jerkSmooth) * kj;
-    const excess = Math.max(0, Math.abs(aSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(latSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(jerkSmooth) - COMFORT_JERK) / 6;
-    const bounded = Math.min(3, excess);
-    state.comfortNow = Math.min(1, bounded);
-    comfortPenalty += bounded * dt * COMFORT_RATE * (state.onBoard > 0 ? 1 : 0.4);
+    const v = Math.abs(speed);
+    const bumpA = Number.isFinite(bs.bumpAccel) ? bs.bumpAccel : 0;
+    const bumpJ = Number.isFinite(bs.bumpJerk) ? bs.bumpJerk : 0;
+    const bumpScale = clamp((v - 2) / 8, 0.2, 1);
+    const bump = (Math.max(0, bumpA - BUMP_COMFORT_ACCEL) / 9 + Math.max(0, bumpJ - BUMP_COMFORT_JERK) / 270) * bumpScale;
+    const excess = Math.max(0, Math.abs(aSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(latSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(jerkSmooth) - COMFORT_JERK) / 6 + bump;
+    const bounded = Number.isFinite(excess) ? Math.min(2, excess) : 0;
+    const feels = Number.isFinite(bs.feelsTemp) ? bs.feelsTemp : 24;
+    const climate = state.onBoard > 0 ? Math.max(0, feels - HEAT_FEELS) + Math.max(0, COLD_FEELS - feels) : 0;
+    state.comfortNow = Math.min(1, bounded + climate * 0.08);
+    comfortPenalty += bounded * dt * COMFORT_RATE * (state.onBoard > 0 ? 1 : 0.4) + climate * dt * CLIMATE_RATE;
+    if (bounded < 0.05 && climate <= 0) {
+      comfortPenalty -= COMFORT_RECOVER * dt;
+    }
+    comfortPenalty = clamp(Number.isFinite(comfortPenalty) ? comfortPenalty : 0, 0, 100);
     state.comfort = Math.round(clamp(100 - comfortPenalty, 0, 100));
+  }
+
+  function wayName(seg) {
+    const way = info.segWay[seg];
+    return way && typeof way.name === 'string' ? way.name : '';
+  }
+
+  function servesPlace(index, s0) {
+    const place = PLACES[index];
+    if (place.street) {
+      let run = 0;
+      for (let seg = segmentAt(geom, s0); seg < geom.n - 1; seg++) {
+        if (place.street.test(wayName(seg))) {
+          run += geom.s[seg + 1] - geom.s[seg];
+          if (run >= VIA_MIN) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    if (place.stop) {
+      for (let j = 0; j < stopCount; j++) {
+        if (stopS[j] > s0 + 5 && place.stop.test(records[j].name)) {
+          return true;
+        }
+      }
+      return place.stop.test(String(route.to || ''));
+    }
+    const a = anchorLocal[index];
+    if (a) {
+      const r2 = ANCHOR_RADIUS * ANCHOR_RADIUS;
+      for (let p = segmentAt(geom, s0) + 1; p < geom.n; p++) {
+        const dx = geom.x[p] - a.x;
+        const dz = geom.z[p] - a.z;
+        if (dx * dx + dz * dz < r2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function placeName(place) {
+    if (!place) {
+      return '';
+    }
+    return getLang() === 'en' ? place.en : place.hy;
+  }
+
+  function pickPlace(i) {
+    const s0 = stopS[i];
+    const yes = [];
+    const no = [];
+    for (let p = 0; p < PLACES.length; p++) {
+      const pl = PLACES[p];
+      if (pl.stop && i < stopCount && pl.stop.test(records[i].name)) {
+        continue;
+      }
+      (servesPlace(p, s0) ? yes : no).push(pl);
+    }
+    const upcoming = [];
+    for (let j = i + 1; j < stopCount; j++) {
+      const name = shortName(records[j].name);
+      if (name.length >= 4 && name.length <= 22 && !/[\/,]|փողոց|պողոտա|խաչմերուկ|նրբանցք|դպրոց|\d/.test(name) && name !== shortName(records[i].name)) {
+        upcoming.push({ id: `stop${j}`, hy: name, en: shortName(records[j].nameEn) || name, stop: true });
+      }
+    }
+    const wantYes = rng() < 0.5;
+    if (wantYes && upcoming.length > 0 && (yes.length === 0 || rng() < 0.35)) {
+      return { place: upcoming[Math.floor(rng() * upcoming.length)], served: true };
+    }
+    const pool = wantYes ? (yes.length > 0 ? yes : no) : no.length > 0 ? no : yes;
+    if (pool.length === 0) {
+      return null;
+    }
+    const place = pool[Math.floor(rng() * pool.length)];
+    return { place, served: pool === yes };
+  }
+
+  function nearestWaiting(i) {
+    if (!crowd || typeof crowd.waitingPeople !== 'function' || typeof crowd.markAsker !== 'function') {
+      return -1;
+    }
+    let n = 0;
+    try {
+      n = crowd.waitingPeople(stopRef(i).id, askBuf) | 0;
+    } catch (error) {
+      return -1;
+    }
+    n = Math.min(n, askBuf.length);
+    if (n <= 0) {
+      return -1;
+    }
+    const front = doorPositions()[0];
+    let best = -1;
+    let bestD = Infinity;
+    for (let k = 0; k < n; k++) {
+      const p = askBuf[k];
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+        continue;
+      }
+      const d = (p.x - front.x) * (p.x - front.x) + (p.z - front.z) * (p.z - front.z);
+      if (d < bestD && d < 30 * 30) {
+        bestD = d;
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  function planAsk(i) {
+    if (asker.active || i >= last || state.finished) {
+      return;
+    }
+    if (rng() > (askCount === 0 ? ASK_FIRST_CHANCE : ASK_CHANCE)) {
+      return;
+    }
+    const pick = nearestWaiting(i);
+    const virtualOk = !(crowd && typeof crowd.waitingPeople === 'function') && waitingAt(i) > 0;
+    if (pick < 0 && !virtualOk) {
+      return;
+    }
+    let kind = rng() < ASK_NUMBER ? 'number' : 'place';
+    let chosen = null;
+    if (kind === 'place') {
+      chosen = pickPlace(i);
+      if (!chosen) {
+        kind = 'number';
+      }
+    }
+    asker.active = true;
+    asker.phase = 'wait';
+    asker.stop = i;
+    asker.stopId = stopRef(i).id;
+    asker.t = 0;
+    asker.nudged = false;
+    asker.chosen = 0;
+    asker.outcome = '';
+    asker.wrong = false;
+    asker.boardedAt = -1;
+    asker.kind = kind;
+    asker.real = pick >= 0;
+    asker.person = pick >= 0 ? askBuf[pick].id : -1;
+    asker.marked = false;
+    if (pick >= 0) {
+      asker.x = askBuf[pick].x;
+      asker.y = (Number.isFinite(askBuf[pick].y) ? askBuf[pick].y : py) + ASK_HEAD;
+      asker.z = askBuf[pick].z;
+      try {
+        crowd.markAsker(asker.stopId, asker.person, true);
+        asker.marked = true;
+      } catch (error) {
+        asker.marked = false;
+      }
+    } else {
+      doorPoint(0, speakPoint);
+      asker.x = speakPoint.x;
+      asker.y = speakPoint.y;
+      asker.z = speakPoint.z;
+    }
+    if (kind === 'number') {
+      const refs = [String(route.ref)];
+      const pool = otherRefs.slice();
+      while (refs.length < 3 && pool.length > 0) {
+        refs.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+      }
+      for (let k = refs.length - 1; k > 0; k--) {
+        const j = Math.floor(rng() * (k + 1));
+        const tmp = refs[k];
+        refs[k] = refs[j];
+        refs[j] = tmp;
+      }
+      asker.options = refs.map((ref, n) => ({ key: n + 1, ref, label: () => t('ask.route', { ref }) }));
+      asker.correctKey = refs.indexOf(String(route.ref)) + 1;
+      asker.place = null;
+      asker.served = true;
+      asker.theirs = rng() < 0.6;
+      asker.category = 'askNumber';
+    } else {
+      asker.place = chosen.place;
+      asker.served = chosen.served;
+      asker.options = [{ key: 1, label: () => t('ask.yes') }, { key: 2, label: () => t('ask.no') }];
+      asker.correctKey = asker.served ? 1 : 2;
+      asker.theirs = asker.served;
+      asker.category = asker.place.via ? 'askVia' : 'askGo';
+    }
+    asker.variant = Math.floor(rng() * Math.max(1, lineCount(asker.category)));
+    askCount++;
+  }
+
+  function askParams() {
+    return asker.place ? { p: placeName(asker.place) } : null;
+  }
+
+  function askerSay(category, extra) {
+    return speak(category, { speaker: 'point', x: asker.x, y: asker.y, z: asker.z, force: true, priority: 3, params: asker.place ? askParams() : { ref: String(route.ref) }, seedKey: 1000 + (asker.person | 0), extra: extra || 0 });
+  }
+
+  function refreshAsker(dt) {
+    if (!asker.real) {
+      return;
+    }
+    askRefresh -= dt;
+    if (askRefresh > 0) {
+      return;
+    }
+    askRefresh = 0.25;
+    let n = 0;
+    try {
+      n = crowd.waitingPeople(asker.stopId, askBuf) | 0;
+    } catch (error) {
+      return;
+    }
+    for (let k = 0; k < Math.min(n, askBuf.length); k++) {
+      if (askBuf[k].id === asker.person) {
+        asker.x = askBuf[k].x;
+        asker.y = (Number.isFinite(askBuf[k].y) ? askBuf[k].y : py) + ASK_HEAD;
+        asker.z = askBuf[k].z;
+        return;
+      }
+    }
+  }
+
+  function startQuestion() {
+    asker.phase = 'question';
+    asker.t = 0;
+    speak(asker.category, { speaker: 'point', x: asker.x, y: asker.y, z: asker.z, force: true, priority: 3, variant: asker.variant, params: askParams(), seedKey: 1000 + (asker.person | 0), extra: 5 });
+    const category = asker.category;
+    const variant = asker.variant;
+    dialogue.showAsk({ question: () => line(category, variant, asker.place ? askParams() : null), options: asker.options, timeout: ASK_TIMEOUT });
+  }
+
+  function addServiceError() {
+    state.serviceErrors++;
+    servicePenalty += ASK_PENALTY;
+    comfortPenalty += 2;
+    toast('toast.wrongInfo', null, 'warn');
+  }
+
+  function answerAsk(choice) {
+    asker.chosen = choice;
+    asker.phase = 'reply';
+    asker.t = 0;
+    dialogue.markAsk(choice);
+    if (asker.kind === 'number') {
+      const opt = asker.options[choice - 1];
+      speak('ansNumber', { speaker: 'driver', force: true, priority: 3, params: { ref: opt ? opt.ref : String(route.ref) } });
+    } else {
+      speak(choice === 1 ? 'ansYes' : 'ansNo', { speaker: 'driver', force: true, priority: 3 });
+    }
+    asker.wrong = choice !== asker.correctKey;
+  }
+
+  function boardAsker() {
+    const i = asker.stop;
+    asker.phase = 'boarding';
+    asker.t = 0;
+    if (asker.marked) {
+      try {
+        crowd.markAsker(asker.stopId, asker.person, false);
+      } catch (error) {
+        asker.marked = false;
+      }
+      asker.marked = false;
+    }
+    const token = exchangeToken;
+    const before = records[i].boarded;
+    if (asker.real && crowd && typeof crowd.board === 'function' && doorsOpen) {
+      crowd.board(stopRef(i), doorCopy(), 1, () => {
+        onBoardOne(i, token);
+        asker.boardedAt = time;
+      }).then(() => {
+        if (asker.active && asker.stop === i && asker.phase === 'boarding' && records[i].boarded === before) {
+          asker.boardedAt = time;
+        }
+      }, () => {
+        asker.boardedAt = time;
+      });
+    } else if (status[i] === SERVING && doorsOpen) {
+      onBoardOne(i, token);
+      asker.boardedAt = time;
+    } else {
+      asker.boardedAt = time;
+    }
+    if (asker.wrong && asker.kind === 'place' && !asker.served) {
+      const gap = (i + 1 < stopCount ? stopS[i + 1] : stopS[i] + 300) - stopS[i];
+      followUps.push({ type: 'wrongYes', from: i, place: asker.place, s: stopS[i] + clamp(gap * 0.55, 40, 400), done: false });
+    }
+  }
+
+  function settleAsk() {
+    const wrong = asker.wrong;
+    if (asker.kind === 'number') {
+      if (wrong) {
+        askerSay('askNumWrong');
+        addServiceError();
+        asker.phase = 'settle';
+        asker.t = 0;
+        return;
+      }
+      askerSay(asker.theirs ? 'askNumTheirs' : 'askNumNot');
+      if (asker.theirs) {
+        boardAsker();
+      } else {
+        asker.phase = 'done';
+      }
+      return;
+    }
+    if (asker.chosen === 1) {
+      askerSay('askBoard');
+      if (wrong) {
+        addServiceError();
+      }
+      boardAsker();
+      return;
+    }
+    if (wrong) {
+      askerSay('askStayWrong');
+      addServiceError();
+      followUps.push({ type: 'wrongNo', from: i0(), place: asker.place, at: -1, done: false });
+    } else {
+      askerSay('askStay');
+    }
+    asker.phase = 'done';
+  }
+
+  function i0() {
+    return asker.stop;
+  }
+
+  function giveUpAsk() {
+    askerSay('askGiveUp');
+    if (asker.theirs) {
+      boardAsker();
+    } else {
+      asker.phase = 'done';
+    }
+  }
+
+  function finishAsk(keepMarked) {
+    dialogue.hideAsk();
+    if (asker.marked && !keepMarked) {
+      try {
+        crowd.markAsker(asker.stopId, asker.person, false);
+      } catch (error) {
+        asker.marked = false;
+      }
+      asker.marked = false;
+    }
+    asker.active = false;
+    asker.phase = '';
+  }
+
+  function cancelAsk() {
+    finishAsk(false);
+  }
+
+  function releaseAsker(i) {
+    if (asker.stop === i && asker.marked && !asker.active) {
+      finishAsk(false);
+    }
+  }
+
+  function updateAsk(dt, controls) {
+    askerView.pending = false;
+    if (!asker.active) {
+      state.asker = null;
+      return;
+    }
+    refreshAsker(dt);
+    asker.t += dt;
+    if (status[asker.stop] !== SERVING && asker.phase !== 'done') {
+      cancelAsk();
+      state.asker = null;
+      return;
+    }
+    if (asker.phase === 'wait') {
+      if (asker.t > ASK_DELAY && doorsOpen && Math.abs(speed) < STOP_SPEED) {
+        startQuestion();
+      }
+    } else if (asker.phase === 'question') {
+      const answer = controls && Number.isInteger(controls.answer) ? controls.answer : 0;
+      if (answer >= 1 && answer <= asker.options.length) {
+        answerAsk(answer);
+      } else if (asker.t > ASK_NUDGE && !asker.nudged) {
+        asker.nudged = true;
+        askerSay('askNudge');
+      } else if (asker.t > ASK_TIMEOUT) {
+        dialogue.hideAsk();
+        giveUpAsk();
+      }
+    } else if (asker.phase === 'reply') {
+      if (asker.t > ASK_REPLY) {
+        dialogue.hideAsk();
+        settleAsk();
+      }
+    } else if (asker.phase === 'settle') {
+      if (asker.t > 2.2) {
+        if (asker.theirs) {
+          boardAsker();
+        } else {
+          asker.phase = 'done';
+        }
+      }
+    } else if (asker.phase === 'boarding') {
+      if (asker.boardedAt >= 0 || asker.t > ASK_BOARD_WAIT || !doorsOpen) {
+        asker.phase = 'done';
+      }
+    }
+    if (asker.phase === 'done') {
+      asker.active = false;
+      dialogue.hideAsk();
+    }
+    askerView.pending = asker.active && asker.phase === 'question';
+    askerView.kind = asker.kind;
+    askerView.correctKey = asker.correctKey;
+    askerView.age = asker.t;
+    askerView.options = asker.options ? asker.options.length : 0;
+    askerView.stop = asker.stop;
+    state.asker = asker.active ? askerView : null;
+  }
+
+  function updateFollowUps() {
+    for (let n = 0; n < followUps.length; n++) {
+      const f = followUps[n];
+      if (f.done) {
+        continue;
+      }
+      if (f.type === 'wrongYes') {
+        if (progress >= f.s && serviceStop < 0 && Math.abs(speed) > 1) {
+          f.done = true;
+          speak('complainWrongYes', { force: true, priority: 3, params: { p: placeName(f.place) } });
+          let j = f.from + 1;
+          while (j < last && status[j] !== PENDING) {
+            j++;
+          }
+          let far = last;
+          while (far > j && alightAt[far] <= 0) {
+            far--;
+          }
+          if (far > j && alightAt[far] > 0) {
+            alightAt[far]--;
+          }
+          alightAt[Math.min(j, last)]++;
+          if (state.nextStop === j && !state.stopRequested) {
+            requested[j] = 1;
+            setStopRequest(true);
+          }
+        }
+      } else if (f.type === 'wrongNo') {
+        if (f.at < 0 && serviceStop < 0 && Math.abs(speed) > 3) {
+          f.at = time + 6 + rng() * 4;
+        }
+        if (f.at > 0 && time >= f.at) {
+          f.done = true;
+          if (state.onBoard > 0) {
+            speak('complainWrongNo', { force: true, priority: 3, params: { p: placeName(f.place) } });
+          }
+        }
+      }
+    }
+    for (let n = followUps.length - 1; n >= 0; n--) {
+      if (followUps[n].done) {
+        followUps.splice(n, 1);
+      }
+    }
+  }
+
+  function updateEvents() {
+    for (let n = 0; n < events.length; n++) {
+      const e = events[n];
+      if (time < e.at) {
+        continue;
+      }
+      e.done = true;
+      if (e.category === 'request') {
+        if (state.nextStop === e.stop && state.onBoard > 0) {
+          const rec = records[e.stop];
+          const stop = shortName(getLang() === 'en' ? rec.nameEn : rec.name);
+          speak('request', { force: true, params: stop && stop.length <= 26 ? { stop } : null });
+        }
+      } else if (e.category === 'thanks') {
+        if (serviceStop === e.stop || Math.abs(progress - stopS[e.stop]) < 30) {
+          doorPoint(e.door, speakPoint);
+          speak('thanks', { speaker: 'point', x: speakPoint.x, y: speakPoint.y, z: speakPoint.z, force: true, priority: 2, seedKey: 2000 + n, label: 'say.passenger' });
+        }
+      } else if (e.category === 'hello') {
+        if (serviceStop === e.stop && !(asker.active && asker.stop === e.stop)) {
+          doorPoint(0, speakPoint);
+          speak('hello', { speaker: 'point', x: speakPoint.x, y: speakPoint.y, z: speakPoint.z, force: true, seedKey: 3000 + n, label: 'say.passenger' });
+        }
+      }
+    }
+    for (let n = events.length - 1; n >= 0; n--) {
+      if (events[n].done) {
+        events.splice(n, 1);
+      }
+    }
   }
 
   function isSuccessor(from, to) {
@@ -1536,16 +2223,21 @@ export function createSession(world, options = {}) {
       limitTimer = 0;
       state.limit = currentLimit();
     }
-    const kmh = speed * 3.6;
+    if (prevLimit > 0 && state.limit < prevLimit) {
+      limitGrace = SPEED_LIMIT_GRACE;
+    }
+    prevLimit = state.limit;
+    limitGrace = Math.max(0, limitGrace - dt);
+    const kmh = Math.abs(speed) * 3.6;
     state.speedKmh = kmh;
     const over = kmh - state.limit;
-    state.speeding = over > 0.5;
+    state.speeding = over > SPEED_MARGIN_KMH;
     speedWarnTimer = Math.max(0, speedWarnTimer - dt);
-    if (over > 3 && speedWarnTimer <= 0 && !speedingActive) {
+    if (over > SPEED_MARGIN_KMH && speedWarnTimer <= 0 && !speedingActive) {
       speedWarnTimer = 15;
       toast('toast.speedWarn', { limit: state.limit }, 'warn');
     }
-    if (over > SPEED_MARGIN_KMH) {
+    if (over > SPEED_MARGIN_KMH && limitGrace <= 0) {
       overTime += dt;
       if (speedingActive) {
         speedingTimer += dt;
@@ -1553,56 +2245,92 @@ export function createSession(world, options = {}) {
       if ((!speedingActive && overTime >= SPEED_HOLD) || (speedingActive && speedingTimer >= SPEED_REPEAT)) {
         speedingActive = true;
         speedingTimer = 0;
-        addViolation('speeding', over > SPEED_HIGH_KMH ? FINES.speedingHigh : FINES.speeding);
+        addViolation('speeding', over > SPEED_HIGH_KMH ? FINES.speedingHigh : FINES.speeding, `${Math.round(kmh)}/${state.limit} ${t('unit.kmh')}`);
       }
     } else {
       overTime = 0;
-      if (over < 5) {
+      if (over < SPEED_MARGIN_KMH) {
         speedingActive = false;
         speedingTimer = 0;
       }
     }
   }
 
+  function vehicleFault(margin) {
+    if (!traffic || typeof traffic.obstacles !== 'function') {
+      return -1;
+    }
+    const count = Math.min(obstacleBuf.length, traffic.obstacles(px, pz, busLength + 8, obstacleBuf) | 0);
+    const bx = px - Math.sin(ph) * bodyShift;
+    const bz = pz + Math.cos(ph) * bodyShift;
+    const fx = Math.sin(ph);
+    const fz = -Math.cos(ph);
+    let found = -1;
+    for (let i = 0; i < count; i++) {
+      const o = obstacleBuf[i];
+      if (!o || !(o.length > 0)) {
+        continue;
+      }
+      const dx = o.x - bx;
+      const dz = o.z - bz;
+      const dd = Math.sqrt(dx * dx + dz * dz);
+      if (dd < 0.3) {
+        continue;
+      }
+      if (!obbOverlap(bx, bz, ph, busLength * 0.5 - 0.2 + margin, busWidth * 0.5 - 0.15 + margin, o.x, o.z, o.heading, o.length * 0.5 - 0.15, o.width * 0.5 - 0.1)) {
+        continue;
+      }
+      const nx = dx / dd;
+      const nz = dz / dd;
+      const busClose = speed * (fx * nx + fz * nz);
+      const os = Number.isFinite(o.speed) ? o.speed : 0;
+      const otherClose = -os * (Math.sin(o.heading) * nx - Math.cos(o.heading) * nz);
+      if (Math.abs(speed) > FAULT_SPEED && busClose > 0.5 && busClose >= otherClose && o.cutIn !== true && !(os > FAULT_SPEED && Math.abs(Math.atan2(Math.sin(o.heading - ph), Math.cos(o.heading - ph))) > FAULT_CROSS)) {
+        return 1;
+      }
+      found = 0;
+    }
+    return found;
+  }
+
   function checkCollisions(dt, bs) {
     collisionCooldown = Math.max(0, collisionCooldown - dt);
     const collided = bs.collided === true;
-    let hit = collided && !prevCollided;
+    const edge = collided && !prevCollided;
     prevCollided = collided;
     obstacleTimer += dt;
-    if (!hit && traffic && typeof traffic.obstacles === 'function' && Math.abs(speed) > 1 && obstacleTimer >= OBSTACLE_PERIOD) {
+    let hit = false;
+    let kind = '';
+    if (edge) {
+      const impact = Number.isFinite(bs.lastImpactSpeed) ? bs.lastImpactSpeed : Math.abs(speed);
+      if (bs.lastImpactKind === 'vehicle') {
+        const fault = vehicleFault(0.35);
+        hit = fault > 0 || (fault < 0 && impact > FAULT_SPEED && Math.abs(speed) > FAULT_SPEED * 0.5);
+        kind = 'vehicle';
+      } else {
+        hit = impact > FAULT_SPEED;
+        kind = 'building';
+      }
+    }
+    if (!hit && Math.abs(speed) > FAULT_SPEED && obstacleTimer >= OBSTACLE_PERIOD) {
       obstacleTimer = 0;
-      const count = Math.min(obstacleBuf.length, traffic.obstacles(px, pz, busLength + 8, obstacleBuf) | 0);
-      const bx = px - Math.sin(ph) * bodyShift;
-      const bz = pz + Math.cos(ph) * bodyShift;
-      for (let i = 0; i < count; i++) {
-        const o = obstacleBuf[i];
-        if (!o || !(o.length > 0)) {
-          continue;
-        }
-        const dx = o.x - px;
-        const dz = o.z - pz;
-        if (dx * dx + dz * dz < 0.09) {
-          continue;
-        }
-        if (obbOverlap(bx, bz, ph, busLength * 0.5 - 0.2, busWidth * 0.5 - 0.15, o.x, o.z, o.heading, o.length * 0.5 - 0.15, o.width * 0.5 - 0.1)) {
-          hit = true;
-          break;
-        }
+      if (vehicleFault(0) > 0) {
+        hit = true;
+        kind = 'vehicle';
       }
     }
     if (hit) {
-      registerCollision();
+      registerCollision(kind);
     }
   }
 
-  function registerCollision() {
+  function registerCollision(kind) {
     if (collisionCooldown > 0) {
       return;
     }
     collisionCooldown = COLLISION_COOLDOWN;
-    comfortPenalty += 12;
-    addViolation('collision');
+    comfortPenalty += COMFORT_HIT;
+    addViolation('collision', undefined, kind ? t(`v.with.${kind}`) : '');
   }
 
   function otherLayer(x, z) {
@@ -1634,6 +2362,7 @@ export function createSession(world, options = {}) {
     const pathW = halfW + PED_SIDE;
     const noseLen = Math.max(PED_NOSE, v * PED_PERIOD * 1.5 + 0.6);
     const yielding = speed > PED_YIELD_SPEED && ped.cooldown <= 0;
+    const bend = yawRate / Math.max(v, 0.5) * 0.5;
     const count = Math.min(pedBuf.length, crowd.obstacles(px + fx * frontOffset, pz + fz * frontOffset, busLength + PED_AHEAD * 0.5, pedBuf) | 0);
     let hit = false;
     let blocked = -1;
@@ -1652,7 +2381,7 @@ export function createSession(world, options = {}) {
         }
         continue;
       }
-      if (yielding && blocked < 0 && o.crossing >= 0 && lat < pathW) {
+      if (yielding && blocked < 0 && o.crossing >= 0 && Math.abs(dx * -fz + dz * fx - bend * lon * lon) < pathW) {
         const ahead = lon - halfLen;
         if (ahead >= 0 && ahead <= PED_AHEAD && !otherLayer(o.x, o.z)) {
           blocked = o.crossing;
@@ -1660,7 +2389,7 @@ export function createSession(world, options = {}) {
       }
     }
     if (hit) {
-      registerCollision();
+      registerCollision('pedestrian');
     }
     if (blocked >= 0 && !(blocked === ped.crossing && time - ped.crossingTime < PED_SAME_CROSSING)) {
       ped.cooldown = PED_COOLDOWN;
@@ -1789,6 +2518,9 @@ export function createSession(world, options = {}) {
         if (gwDecel[id] < GIVEWAY_DECEL || prevV < 2) {
           continue;
         }
+        if (typeof traffic.yieldsToPlayer === 'function' && !traffic.yieldsToPlayer(id)) {
+          continue;
+        }
         const d = carDistance(j, o);
         if (d < -0.5 || d > Math.max(GIVEWAY_MIN_DIST, prevV * GIVEWAY_TIME)) {
           continue;
@@ -1821,6 +2553,13 @@ export function createSession(world, options = {}) {
     if (!doorsOpen && prevDoorsOpen && serviceStop >= 0 && !exchangeDone && exchangePhase === 'boarding') {
       toast('toast.stillBoarding', null, 'warn');
     }
+    const target = bus && bus.state ? bus.state.doorTarget === true : false;
+    if (prevDoorTarget && !target && serviceStop >= 0 && !exchangeDone && (exchangePhase === 'boarding' || exchangePhase === 'alighting')) {
+      doorPoint(exchangePhase === 'alighting' ? 1 : 0, speakPoint, 1.6);
+      speak('pinch', { speaker: exchangePhase === 'alighting' ? 'cabin' : 'point', x: speakPoint.x, y: speakPoint.y, z: speakPoint.z, force: true, priority: 3, label: 'say.passenger' });
+      comfortPenalty += 3;
+    }
+    prevDoorTarget = target;
     prevDoorsOpen = doorsOpen;
   }
 
@@ -1840,6 +2579,9 @@ export function createSession(world, options = {}) {
     if (!requested[k] && alightAt[k] > 0 && stopS[k] - progress < REQUEST_AHEAD && stopS[k] - progress > 0) {
       requested[k] = 1;
       setStopRequest(true);
+      if (rng() < 0.6) {
+        events.push({ at: time + 0.8 + rng() * 1.2, category: 'request', stop: k });
+      }
     }
     waitingTimer -= dt;
     if (waitingTimer <= 0) {
@@ -1855,7 +2597,16 @@ export function createSession(world, options = {}) {
       const code = zoneCheck(k);
       state.zone = code;
       const stationary = Math.abs(speed) < STOP_SPEED;
+      if (code === ZONE_OK && stationary && !doorsOpen && alightAt[k] > 0) {
+        openDoorTimer += dt;
+        if (openDoorTimer > OPEN_DOOR_WAIT && speak('openDoor', { force: true })) {
+          openDoorTimer = -22;
+        }
+      } else if (openDoorTimer > 0) {
+        openDoorTimer = 0;
+      }
       if (code === ZONE_OK && stationary && doorsOpen && !state.offRoute) {
+        openDoorTimer = 0;
         beginService(k);
       } else {
         if (progress > stopS[k] + skipLine) {
@@ -1882,6 +2633,14 @@ export function createSession(world, options = {}) {
     if (status[k] === SERVING) {
       state.atStop = true;
       const leftZone = progress > stopS[k] + skipLine + SKIP_MARGIN || progress < stopS[k] - skipLine - SKIP_MARGIN;
+      const holding = asker.active && asker.stop === k && asker.phase !== 'done';
+      if (holding && (leftZone || (!doorsOpen && Math.abs(speed) > DEPART_SPEED))) {
+        cancelAsk(false);
+      } else if (holding && exchangeDone) {
+        state.phase = 'asking';
+        state.prompt = asker.phase === 'question' ? 'prompt.answer' : doorsOpen ? '' : 'prompt.openDoors';
+        return;
+      }
       if (!exchangeDone) {
         state.phase = exchangePhase === 'alighting' ? 'alighting' : 'boarding';
         state.prompt = exchangePhase === 'alighting' ? 'prompt.alighting' : 'prompt.boarding';
@@ -1956,13 +2715,14 @@ export function createSession(world, options = {}) {
     }
   }
 
-  function update(dt) {
+  function update(dt, controls) {
     if (disposed || !(dt > 0)) {
       return;
     }
     const step = Math.min(dt, 0.1);
     zoneUniforms.uTime.value += step;
     beaconUniforms.uTime.value = zoneUniforms.uTime.value;
+    dialogue.update(step);
     if (state.finished) {
       return;
     }
@@ -1970,6 +2730,7 @@ export function createSession(world, options = {}) {
     if (!bs) {
       return;
     }
+    syncCabin();
     time += step;
     state.time = time;
     state.clock = clockBase + time / 3600;
@@ -1996,6 +2757,11 @@ export function createSession(world, options = {}) {
     checkDoors();
     stopLogic(step);
     updateVirtualExchange(step);
+    updateBoardEscape(step);
+    updateAsk(step, controls);
+    updateFollowUps();
+    updateEvents();
+    dialogue.observe(step, bs, state);
     updateDerived();
   }
 
@@ -2017,7 +2783,8 @@ export function createSession(world, options = {}) {
       punctuality: state.punctuality,
       comfort: state.comfort,
       violations: state.violations,
-      result
+      result,
+      service: servicePenalty
     });
     return {
       routeId: route.id,
@@ -2045,6 +2812,7 @@ export function createSession(world, options = {}) {
       stopsTotal: stopCount,
       punctuality: state.punctuality,
       comfort: state.comfort,
+      serviceErrors: state.serviceErrors,
       duration: time - skippedTime,
       distance: state.distance,
       startClock: startHour,
@@ -2086,9 +2854,16 @@ export function createSession(world, options = {}) {
     }
     const target = clamp(index | 0, 0, last);
     exchangeToken++;
+    boardEscape = null;
     exchangeDone = false;
     exchangePhase = '';
     serviceStop = -1;
+    if (asker.active || asker.marked) {
+      finishAsk(false);
+    }
+    followUps.length = 0;
+    events.length = 0;
+    dialogue.clear();
     for (let i = 0; i < target; i++) {
       if (status[i] === PENDING || status[i] === SERVING) {
         status[i] = SKIPPED;
@@ -2119,6 +2894,8 @@ export function createSession(world, options = {}) {
     state.clock = clockNow;
     collisionCooldown = COLLISION_COOLDOWN;
     prevCollided = true;
+    comfortSettle = COMFORT_SETTLE;
+    limitGrace = SPEED_LIMIT_GRACE;
     const target0 = stopPose(target);
     if (traffic && typeof traffic.clearArea === 'function') {
       traffic.clearArea(target0.x, target0.z, 12);
@@ -2168,8 +2945,13 @@ export function createSession(world, options = {}) {
     if (disposed) {
       return;
     }
+    if (asker.active || asker.marked) {
+      finishAsk(false);
+    }
+    dialogue.dispose();
     disposed = true;
     exchangeToken++;
+    boardEscape = null;
     if (finishTimer !== null && typeof clearTimeout === 'function') {
       clearTimeout(finishTimer);
       finishTimer = null;
@@ -2224,8 +3006,9 @@ export function createSession(world, options = {}) {
     toast('toast.welcome', { ref: route.ref, to: ends.to }, 'info');
   }
 
-  return {
+  const api = {
     route,
+    bus,
     geometry: geom,
     turns,
     arrows,
@@ -2237,6 +3020,20 @@ export function createSession(world, options = {}) {
     stopZone,
     jumpToStop,
     abort,
+    dialogue,
+    cabin: cabinRef,
+    answer(choice) {
+      if (asker.active && asker.phase === 'question' && choice >= 1 && asker.options && choice <= asker.options.length) {
+        answerAsk(choice);
+        return true;
+      }
+      return false;
+    },
+    debugAsk() {
+      return { active: asker.active, phase: asker.phase, kind: asker.kind, place: asker.place ? asker.place.hy : '', served: asker.served, correctKey: asker.correctKey, chosen: asker.chosen, real: asker.real, stop: asker.stop, followUps: followUps.length };
+    },
     dispose
   };
+  group.userData.session = api;
+  return api;
 }

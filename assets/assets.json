@@ -26,7 +26,7 @@
       "bounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -38,7 +38,7 @@
       "bodyDims": [
         2.55,
         2.62,
-        12.0
+        12
       ],
       "bodyBounds": {
         "min": [
@@ -142,7 +142,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -157,7 +157,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -172,7 +172,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -187,7 +187,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -202,7 +202,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -217,7 +217,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         }
       ],
@@ -306,7 +306,7 @@
       "bounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -318,7 +318,7 @@
       "bodyDims": [
         2.55,
         2.62,
-        12.0
+        12
       ],
       "bodyBounds": {
         "min": [
@@ -426,7 +426,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -441,7 +441,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -456,7 +456,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -471,7 +471,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -486,7 +486,7 @@
             1,
             0
           ],
-          "openAngleDeg": 90.0,
+          "openAngleDeg": 90,
           "notes": "swing inward about vertical hinge at outer edge"
         },
         {
@@ -501,7 +501,7 @@
             1,
             0
           ],
-          "openAngleDeg": -90.0,
+          "openAngleDeg": -90,
           "notes": "swing inward about vertical hinge at outer edge"
         }
       ],
@@ -577,8 +577,8 @@
           "pole_L",
           "pole_R"
         ],
-        "length": 6.0,
-        "restPitchDeg": 1.0,
+        "length": 6,
+        "restPitchDeg": 1,
         "pivotHeight": 3.25,
         "pivots": {
           "pole_L": [
@@ -617,7 +617,7 @@
       "bounds": {
         "min": [
           -1.335,
-          0.0,
+          0,
           -2.809
         ],
         "max": [
@@ -627,18 +627,18 @@
         ]
       },
       "bodyDims": [
-        2.0,
+        2,
         2.319,
-        6.0
+        6
       ],
       "bodyBounds": {
         "min": [
-          -1.0,
+          -1,
           0.33,
           -2.8
         ],
         "max": [
-          1.0,
+          1,
           2.649,
           3.2
         ]
@@ -712,13 +712,13 @@
         {
           "name": "door_1",
           "pivot": [
-            1.0,
+            1,
             0.33,
             -0.85
           ],
           "slide": [
             0.07,
-            0.0,
+            0,
             1.32
           ],
           "notes": "sliding plug door on the right side: pops 0.07 m outward (+x) first, then slides 1.32 m rearward (+z); slide is the final offset"
@@ -800,601 +800,6 @@
       "passengerSeats": 13
     },
     {
-      "file": "car_sedan_old.glb",
-      "kind": "car",
-      "dims": [
-        2.04,
-        1.42,
-        4.24
-      ],
-      "bounds": {
-        "min": [
-          -1.02,
-          0.0,
-          -2.06
-        ],
-        "max": [
-          1.02,
-          1.42,
-          2.18
-        ]
-      },
-      "bodyDims": [
-        1.62,
-        1.2,
-        4.08
-      ],
-      "bodyBounds": {
-        "min": [
-          -0.81,
-          0.22,
-          -1.98
-        ],
-        "max": [
-          0.81,
-          1.42,
-          2.1
-        ]
-      },
-      "tris": 5206,
-      "triBudget": 6000,
-      "primitives": 41,
-      "nodes": [
-        "body",
-        "body_trim",
-        "driver_eye",
-        "interior",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "mirror_L",
-        "mirror_R",
-        "steering_wheel",
-        "wheel_FL",
-        "wheel_FR",
-        "wheel_RL",
-        "wheel_RR"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Underbody",
-        "Chrome",
-        "Plate",
-        "Rubber",
-        "Interior",
-        "Seat",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "Mirror",
-        "Rim",
-        "Plastic"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Boxy Soviet-era style sedan (generic, no badges), chrome bumpers and side strip, steel wheels with chrome hubcaps. Body colour in Paint. Cars have no opening doors (no door_* nodes): drivers are never shown getting in or out.",
-      "nodePositions": {
-        "driver_eye": [
-          -0.37,
-          1.2,
-          0.27
-        ],
-        "steering_wheel": [
-          -0.37,
-          0.88,
-          -0.35
-        ],
-        "wheel_FL": [
-          -0.7,
-          0.288,
-          -1.21
-        ],
-        "wheel_FR": [
-          0.7,
-          0.288,
-          -1.21
-        ],
-        "wheel_RL": [
-          -0.7,
-          0.288,
-          1.21
-        ],
-        "wheel_RR": [
-          0.7,
-          0.288,
-          1.21
-        ],
-        "mirror_L": [
-          -0.78,
-          0.951,
-          -0.62
-        ],
-        "mirror_R": [
-          0.78,
-          0.951,
-          -0.62
-        ]
-      },
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "front_wheels_negative_z": true,
-        "origin_midway_axles": true,
-        "left_wheels_negative_x": true,
-        "canvas_quads_have_uvs": true
-      },
-      "lod1": "car_sedan_old_lod1.glb",
-      "wheelbase": 2.42,
-      "track": {
-        "front": 1.4,
-        "rear": 1.4
-      },
-      "wheelRadius": 0.288
-    },
-    {
-      "file": "car_sedan.glb",
-      "kind": "car",
-      "dims": [
-        2.26,
-        1.504,
-        4.79
-      ],
-      "bounds": {
-        "min": [
-          -1.13,
-          0.0,
-          -2.332
-        ],
-        "max": [
-          1.13,
-          1.504,
-          2.458
-        ]
-      },
-      "bodyDims": [
-        1.84,
-        1.314,
-        4.77
-      ],
-      "bodyBounds": {
-        "min": [
-          -0.92,
-          0.19,
-          -2.32
-        ],
-        "max": [
-          0.92,
-          1.504,
-          2.45
-        ]
-      },
-      "tris": 5738,
-      "triBudget": 6000,
-      "primitives": 39,
-      "nodes": [
-        "body",
-        "body_trim",
-        "driver_eye",
-        "interior",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "mirror_L",
-        "mirror_R",
-        "steering_wheel",
-        "wheel_FL",
-        "wheel_FR",
-        "wheel_RL",
-        "wheel_RR"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Underbody",
-        "Chrome",
-        "Plate",
-        "Interior",
-        "Seat",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "Mirror",
-        "Rubber",
-        "Rim",
-        "Plastic"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Generic modern mid-size sedan (4.79 m), alloy wheels. Body colour in Paint (metallic, clearcoat). Cars have no opening doors (no door_* nodes): drivers are never shown getting in or out.",
-      "nodePositions": {
-        "driver_eye": [
-          -0.37,
-          1.18,
-          0.17
-        ],
-        "steering_wheel": [
-          -0.37,
-          0.86,
-          -0.45
-        ],
-        "wheel_FL": [
-          -0.78,
-          0.334,
-          -1.41
-        ],
-        "wheel_FR": [
-          0.78,
-          0.334,
-          -1.41
-        ],
-        "wheel_RL": [
-          -0.78,
-          0.334,
-          1.41
-        ],
-        "wheel_RR": [
-          0.78,
-          0.334,
-          1.41
-        ],
-        "mirror_L": [
-          -0.89,
-          1.012,
-          -0.86
-        ],
-        "mirror_R": [
-          0.89,
-          1.012,
-          -0.86
-        ]
-      },
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "front_wheels_negative_z": true,
-        "origin_midway_axles": true,
-        "left_wheels_negative_x": true,
-        "canvas_quads_have_uvs": true
-      },
-      "lod1": "car_sedan_lod1.glb",
-      "wheelbase": 2.82,
-      "track": {
-        "front": 1.56,
-        "rear": 1.56
-      },
-      "wheelRadius": 0.334
-    },
-    {
-      "file": "car_hatch.glb",
-      "kind": "car",
-      "dims": [
-        2.15,
-        1.485,
-        4.02
-      ],
-      "bounds": {
-        "min": [
-          -1.075,
-          0.0,
-          -2.117
-        ],
-        "max": [
-          1.075,
-          1.485,
-          1.903
-        ]
-      },
-      "bodyDims": [
-        1.73,
-        1.285,
-        4.0
-      ],
-      "bodyBounds": {
-        "min": [
-          -0.865,
-          0.2,
-          -2.105
-        ],
-        "max": [
-          0.865,
-          1.485,
-          1.895
-        ]
-      },
-      "tris": 5328,
-      "triBudget": 6000,
-      "primitives": 39,
-      "nodes": [
-        "body",
-        "body_trim",
-        "driver_eye",
-        "interior",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "mirror_L",
-        "mirror_R",
-        "steering_wheel",
-        "wheel_FL",
-        "wheel_FR",
-        "wheel_RL",
-        "wheel_RR"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Underbody",
-        "Chrome",
-        "Plate",
-        "Interior",
-        "Seat",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "Mirror",
-        "Rubber",
-        "Rim",
-        "Plastic"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Generic compact five-door hatchback, alloy wheels. Body colour in Paint. Cars have no opening doors (no door_* nodes): drivers are never shown getting in or out.",
-      "nodePositions": {
-        "driver_eye": [
-          -0.37,
-          1.2,
-          0.3
-        ],
-        "steering_wheel": [
-          -0.37,
-          0.88,
-          -0.32
-        ],
-        "wheel_FL": [
-          -0.735,
-          0.31,
-          -1.275
-        ],
-        "wheel_FR": [
-          0.735,
-          0.31,
-          -1.275
-        ],
-        "wheel_RL": [
-          -0.735,
-          0.31,
-          1.275
-        ],
-        "wheel_RR": [
-          0.735,
-          0.31,
-          1.275
-        ],
-        "mirror_L": [
-          -0.835,
-          1.018,
-          -0.9
-        ],
-        "mirror_R": [
-          0.835,
-          1.018,
-          -0.9
-        ]
-      },
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "front_wheels_negative_z": true,
-        "origin_midway_axles": true,
-        "left_wheels_negative_x": true,
-        "canvas_quads_have_uvs": true
-      },
-      "lod1": "car_hatch_lod1.glb",
-      "wheelbase": 2.55,
-      "track": {
-        "front": 1.47,
-        "rear": 1.47
-      },
-      "wheelRadius": 0.31
-    },
-    {
-      "file": "car_suv.glb",
-      "kind": "car",
-      "dims": [
-        2.28,
-        1.788,
-        4.62
-      ],
-      "bounds": {
-        "min": [
-          -1.14,
-          0.0,
-          -2.262
-        ],
-        "max": [
-          1.14,
-          1.788,
-          2.358
-        ]
-      },
-      "bodyDims": [
-        1.86,
-        1.389,
-        4.6
-      ],
-      "bodyBounds": {
-        "min": [
-          -0.93,
-          0.34,
-          -2.25
-        ],
-        "max": [
-          0.93,
-          1.729,
-          2.35
-        ]
-      },
-      "tris": 5968,
-      "triBudget": 6000,
-      "primitives": 44,
-      "nodes": [
-        "body",
-        "body_trim",
-        "driver_eye",
-        "flare_FL",
-        "flare_FR",
-        "flare_RL",
-        "flare_RR",
-        "interior",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "mirror_L",
-        "mirror_R",
-        "steering_wheel",
-        "wheel_FL",
-        "wheel_FR",
-        "wheel_RL",
-        "wheel_RR"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Underbody",
-        "Plastic",
-        "Plate",
-        "Interior",
-        "Seat",
-        "light_brake_L",
-        "light_brake_R",
-        "light_head_L",
-        "light_head_R",
-        "light_ind_FL",
-        "light_ind_FR",
-        "light_ind_RL",
-        "light_ind_RR",
-        "light_tail_L",
-        "light_tail_R",
-        "Mirror",
-        "Rubber",
-        "Rim"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Generic mid-size SUV with black lower cladding (Plastic), wheel arch flares (flare_FL/FR/RL/RR, ending at the sill) and roof rails. Body colour in Paint. Cars have no opening doors (no door_* nodes): drivers are never shown getting in or out.",
-      "nodePositions": {
-        "driver_eye": [
-          -0.37,
-          1.48,
-          0.17
-        ],
-        "steering_wheel": [
-          -0.37,
-          1.16,
-          -0.45
-        ],
-        "wheel_FL": [
-          -0.775,
-          0.37,
-          -1.35
-        ],
-        "wheel_FR": [
-          0.775,
-          0.37,
-          -1.35
-        ],
-        "wheel_RL": [
-          -0.775,
-          0.37,
-          1.35
-        ],
-        "wheel_RR": [
-          0.775,
-          0.37,
-          1.35
-        ],
-        "mirror_L": [
-          -0.9,
-          1.191,
-          -1.02
-        ],
-        "mirror_R": [
-          0.9,
-          1.191,
-          -1.02
-        ]
-      },
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "front_wheels_negative_z": true,
-        "origin_midway_axles": true,
-        "left_wheels_negative_x": true,
-        "canvas_quads_have_uvs": true
-      },
-      "lod1": "car_suv_lod1.glb",
-      "wheelbase": 2.7,
-      "track": {
-        "front": 1.55,
-        "rear": 1.55
-      },
-      "wheelRadius": 0.37
-    },
-    {
       "file": "bus_lod1.glb",
       "kind": "bus_lod1",
       "dims": [
@@ -1405,7 +810,7 @@
       "bounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -1422,7 +827,7 @@
       "bodyBounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -1468,7 +873,7 @@
       "bounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -1485,7 +890,7 @@
       "bodyBounds": {
         "min": [
           -1.62,
-          0.0,
+          0,
           -6.12
         ],
         "max": [
@@ -1587,363 +992,6 @@
       "switchDistance": 60
     },
     {
-      "file": "car_sedan_old_lod1.glb",
-      "kind": "car_lod1",
-      "dims": [
-        2.02,
-        1.406,
-        4.24
-      ],
-      "bounds": {
-        "min": [
-          -1.01,
-          0.014,
-          -2.06
-        ],
-        "max": [
-          1.01,
-          1.42,
-          2.18
-        ]
-      },
-      "bodyDims": [
-        2.02,
-        1.406,
-        4.24
-      ],
-      "bodyBounds": {
-        "min": [
-          -1.01,
-          0.014,
-          -2.06
-        ],
-        "max": [
-          1.01,
-          1.42,
-          2.18
-        ]
-      },
-      "tris": 958,
-      "triBudget": 1500,
-      "primitives": 4,
-      "nodes": [
-        "body"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Lights"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Far-distance LOD of car_sedan_old.glb: one node `body`, 4 primitives (Paint, Glass, Trim, Lights), wheels merged.",
-      "nodePositions": {},
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "max_4_body_primitives": true,
-        "textures": "present",
-        "canvas_quads_have_uvs": true
-      },
-      "lodOf": "car_sedan_old.glb",
-      "switchDistance": 45
-    },
-    {
-      "file": "car_sedan_lod1.glb",
-      "kind": "car_lod1",
-      "dims": [
-        2.24,
-        1.465,
-        4.792
-      ],
-      "bounds": {
-        "min": [
-          -1.12,
-          0.016,
-          -2.332
-        ],
-        "max": [
-          1.12,
-          1.481,
-          2.46
-        ]
-      },
-      "bodyDims": [
-        2.24,
-        1.465,
-        4.792
-      ],
-      "bodyBounds": {
-        "min": [
-          -1.12,
-          0.016,
-          -2.332
-        ],
-        "max": [
-          1.12,
-          1.481,
-          2.46
-        ]
-      },
-      "tris": 1150,
-      "triBudget": 1500,
-      "primitives": 4,
-      "nodes": [
-        "body"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Lights"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Far-distance LOD of car_sedan.glb: one node `body`, 4 primitives (Paint, Glass, Trim, Lights), wheels merged.",
-      "nodePositions": {},
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "max_4_body_primitives": true,
-        "textures": "present",
-        "canvas_quads_have_uvs": true
-      },
-      "lodOf": "car_sedan.glb",
-      "switchDistance": 45
-    },
-    {
-      "file": "car_hatch_lod1.glb",
-      "kind": "car_lod1",
-      "dims": [
-        2.13,
-        1.455,
-        4.022
-      ],
-      "bounds": {
-        "min": [
-          -1.065,
-          0.015,
-          -2.117
-        ],
-        "max": [
-          1.065,
-          1.47,
-          1.905
-        ]
-      },
-      "bodyDims": [
-        2.13,
-        1.455,
-        4.022
-      ],
-      "bodyBounds": {
-        "min": [
-          -1.065,
-          0.015,
-          -2.117
-        ],
-        "max": [
-          1.065,
-          1.47,
-          1.905
-        ]
-      },
-      "tris": 1065,
-      "triBudget": 1500,
-      "primitives": 4,
-      "nodes": [
-        "body"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Lights"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Far-distance LOD of car_hatch.glb: one node `body`, 4 primitives (Paint, Glass, Trim, Lights), wheels merged.",
-      "nodePositions": {},
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "max_4_body_primitives": true,
-        "textures": "present",
-        "canvas_quads_have_uvs": true
-      },
-      "lodOf": "car_hatch.glb",
-      "switchDistance": 45
-    },
-    {
-      "file": "car_suv_lod1.glb",
-      "kind": "car_lod1",
-      "dims": [
-        2.26,
-        1.772,
-        4.622
-      ],
-      "bounds": {
-        "min": [
-          -1.13,
-          0.018,
-          -2.262
-        ],
-        "max": [
-          1.13,
-          1.79,
-          2.36
-        ]
-      },
-      "bodyDims": [
-        2.26,
-        1.772,
-        4.622
-      ],
-      "bodyBounds": {
-        "min": [
-          -1.13,
-          0.018,
-          -2.262
-        ],
-        "max": [
-          1.13,
-          1.79,
-          2.36
-        ]
-      },
-      "tris": 1314,
-      "triBudget": 1500,
-      "primitives": 4,
-      "nodes": [
-        "body"
-      ],
-      "materials": [
-        "Paint",
-        "Glass",
-        "Trim",
-        "Lights"
-      ],
-      "animations": [],
-      "doors": [],
-      "notes": "Far-distance LOD of car_suv.glb: one node `body`, 4 primitives (Paint, Glass, Trim, Lights), wheels merged.",
-      "nodePositions": {},
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "max_4_body_primitives": true,
-        "textures": "present",
-        "canvas_quads_have_uvs": true
-      },
-      "lodOf": "car_suv.glb",
-      "switchDistance": 45
-    },
-    {
-      "file": "human.glb",
-      "kind": "human",
-      "dims": [
-        0.594,
-        1.758,
-        0.314
-      ],
-      "bounds": {
-        "min": [
-          -0.297,
-          0.001,
-          -0.195
-        ],
-        "max": [
-          0.297,
-          1.759,
-          0.119
-        ]
-      },
-      "bodyDims": null,
-      "bodyBounds": null,
-      "tris": 2338,
-      "triBudget": 4000,
-      "primitives": 5,
-      "nodes": [
-        "head",
-        "neck",
-        "hand_L",
-        "lower_arm_L",
-        "upper_arm_L",
-        "hand_R",
-        "lower_arm_R",
-        "upper_arm_R",
-        "chest",
-        "spine",
-        "foot_L",
-        "lower_leg_L",
-        "upper_leg_L",
-        "foot_R",
-        "lower_leg_R",
-        "upper_leg_R",
-        "hips",
-        "human",
-        "human_rig"
-      ],
-      "materials": [
-        "Skin",
-        "Hair",
-        "Top",
-        "Bottom",
-        "Shoes"
-      ],
-      "animations": [
-        "Board",
-        "Idle",
-        "Walk"
-      ],
-      "doors": [],
-      "notes": "Low-poly adult passenger (1.76 m) skinned to human_rig (17 bones, max 4 weights per vertex, normalized). Faces +y in Blender = -z in three.js, like the vehicles. Idle 2 s loop, Walk 1 s loop for 1.4 m/s with root in place (move the object at 1.4 m/s), Board 1.25 s: steps up 0.30 m onto a step 0.40 m ahead; at the end the hips bone is displaced +0.30 m up and 0.40 m forward (three: y +0.30, z -0.40), so after playing it move the object by that offset and switch to Idle. Materials Skin, Hair, Top, Bottom, Shoes can be recoloured per instance (clone the materials).",
-      "nodePositions": {},
-      "checks": {
-        "required_nodes_present": true,
-        "under_budget": true,
-        "animations": true,
-        "materials": true,
-        "canvas_quads_have_uvs": true
-      },
-      "animationInfo": [
-        {
-          "name": "Board",
-          "duration": 1.25,
-          "channels": 51
-        },
-        {
-          "name": "Idle",
-          "duration": 2,
-          "channels": 51
-        },
-        {
-          "name": "Walk",
-          "duration": 1,
-          "channels": 51
-        }
-      ],
-      "skeleton": [
-        "hips",
-        "spine",
-        "chest",
-        "neck",
-        "head",
-        "upper_arm_L",
-        "lower_arm_L",
-        "hand_L",
-        "upper_arm_R",
-        "lower_arm_R",
-        "hand_R",
-        "upper_leg_L",
-        "lower_leg_L",
-        "foot_L",
-        "upper_leg_R",
-        "lower_leg_R",
-        "foot_R"
-      ]
-    },
-    {
       "file": "shelter.glb",
       "kind": "shelter",
       "dims": [
@@ -1959,7 +1007,7 @@
         ],
         "max": [
           2.64,
-          3.0,
+          3,
           0.99
         ]
       },
@@ -2013,7 +1061,7 @@
       "bounds": {
         "min": [
           -0.28,
-          0.0,
+          0,
           -0.53
         ],
         "max": [
@@ -2082,6 +1130,1470 @@
         "under_budget": true,
         "canvas_quads_have_uvs": true
       }
+    },
+    {
+      "file": "car_traffic.glb",
+      "kind": "car",
+      "bytes": 12291812,
+      "models": [
+        {
+          "key": "sedan_mid",
+          "kind": "car",
+          "dims": [
+            2.107,
+            1.49,
+            4.961
+          ],
+          "bodyWidth": 1.84,
+          "wheelbase": 2.825,
+          "tris": {
+            "lod0": 26186,
+            "lod1": 3864
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.785,
+                0.334,
+                -1.4125
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.785,
+                0.334,
+                -1.4125
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.785,
+                0.334,
+                1.4125
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.785,
+                0.334,
+                1.4125
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sedan_exec",
+          "kind": "car",
+          "dims": [
+            2.104,
+            1.52,
+            5.035
+          ],
+          "bodyWidth": 1.86,
+          "wheelbase": 2.94,
+          "tris": {
+            "lod0": 25562,
+            "lod1": 3952
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.8,
+                0.335,
+                -1.47
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.8,
+                0.335,
+                -1.47
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.8,
+                0.335,
+                1.47
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.8,
+                0.335,
+                1.47
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sedan_old",
+          "kind": "car",
+          "dims": [
+            2.004,
+            1.47,
+            4.263
+          ],
+          "bodyWidth": 1.62,
+          "wheelbase": 2.42,
+          "tris": {
+            "lod0": 23315,
+            "lod1": 3840
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.67,
+                0.29,
+                -1.21
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.67,
+                0.29,
+                -1.21
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.67,
+                0.29,
+                1.21
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.67,
+                0.29,
+                1.21
+              ]
+            }
+          ]
+        },
+        {
+          "key": "hatch",
+          "kind": "car",
+          "dims": [
+            2.046,
+            1.51,
+            4.386
+          ],
+          "bodyWidth": 1.78,
+          "wheelbase": 2.64,
+          "tris": {
+            "lod0": 26037,
+            "lod1": 3928
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.76,
+                0.31,
+                -1.32
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.76,
+                0.31,
+                -1.32
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.76,
+                0.31,
+                1.32
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.76,
+                0.31,
+                1.32
+              ]
+            }
+          ]
+        },
+        {
+          "key": "coupe",
+          "kind": "car",
+          "dims": [
+            2.056,
+            1.41,
+            4.785
+          ],
+          "bodyWidth": 1.84,
+          "wheelbase": 2.8,
+          "tris": {
+            "lod0": 25039,
+            "lod1": 3866
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.79,
+                0.335,
+                -1.4
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.79,
+                0.335,
+                -1.4
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.79,
+                0.335,
+                1.4
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.79,
+                0.335,
+                1.4
+              ]
+            }
+          ]
+        },
+        {
+          "key": "suv",
+          "kind": "car",
+          "dims": [
+            2.332,
+            1.935,
+            5.036
+          ],
+          "bodyWidth": 1.98,
+          "wheelbase": 2.85,
+          "tris": {
+            "lod0": 31414,
+            "lod1": 5132
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.85,
+                0.4,
+                -1.425
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.85,
+                0.4,
+                -1.425
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.85,
+                0.4,
+                1.425
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.85,
+                0.4,
+                1.425
+              ]
+            }
+          ]
+        },
+        {
+          "key": "crossover",
+          "kind": "car",
+          "dims": [
+            2.173,
+            1.73,
+            4.686
+          ],
+          "bodyWidth": 1.86,
+          "wheelbase": 2.69,
+          "tris": {
+            "lod0": 33430,
+            "lod1": 4732
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.8,
+                0.36,
+                -1.345
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.8,
+                0.36,
+                -1.345
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.8,
+                0.36,
+                1.345
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.8,
+                0.36,
+                1.345
+              ]
+            }
+          ]
+        },
+        {
+          "key": "offroad_old",
+          "kind": "car",
+          "dims": [
+            2.069,
+            1.67,
+            3.88
+          ],
+          "bodyWidth": 1.68,
+          "wheelbase": 2.2,
+          "tris": {
+            "lod0": 22614,
+            "lod1": 3952
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.7,
+                0.34,
+                -1.1
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.7,
+                0.34,
+                -1.1
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.7,
+                0.34,
+                1.1
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.7,
+                0.34,
+                1.1
+              ]
+            }
+          ]
+        },
+        {
+          "key": "taxi_kit",
+          "kind": "taxi",
+          "dims": [
+            1.839,
+            1.118,
+            1.8
+          ],
+          "bodyWidth": 1.84,
+          "wheelbase": 2.825,
+          "tris": {
+            "lod0": 304,
+            "lod1": 220
+          },
+          "wheels": []
+        },
+        {
+          "key": "van_box",
+          "kind": "van",
+          "dims": [
+            2.46,
+            2.62,
+            6.229
+          ],
+          "bodyWidth": 2.1,
+          "wheelbase": 3.5,
+          "tris": {
+            "lod0": 16626,
+            "lod1": 3178
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.82,
+                0.36,
+                -1.75
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.82,
+                0.36,
+                -1.75
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.82,
+                0.36,
+                1.75
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.82,
+                0.36,
+                1.75
+              ]
+            }
+          ]
+        },
+        {
+          "key": "truck_box",
+          "kind": "truck",
+          "dims": [
+            2.99,
+            3.395,
+            8.285
+          ],
+          "bodyWidth": 2.45,
+          "wheelbase": 4.6,
+          "tris": {
+            "lod0": 18776,
+            "lod1": 2960
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.96,
+                0.48,
+                -2.3
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.96,
+                0.48,
+                -2.3
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.82,
+                0.48,
+                2.3
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.82,
+                0.48,
+                2.3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "truck_dump",
+          "kind": "truck",
+          "dims": [
+            3.09,
+            2.944,
+            7.595
+          ],
+          "bodyWidth": 2.5,
+          "wheelbase": 3.7,
+          "tris": {
+            "lod0": 23138,
+            "lod1": 3290
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.98,
+                0.52,
+                -1.85
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.98,
+                0.52,
+                -1.85
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.86,
+                0.52,
+                1.6
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.86,
+                0.52,
+                1.6
+              ]
+            },
+            {
+              "name": "wheel_R2R",
+              "pos": [
+                0.86,
+                0.52,
+                2.95
+              ]
+            },
+            {
+              "name": "wheel_R2L",
+              "pos": [
+                -0.86,
+                0.52,
+                2.95
+              ]
+            }
+          ]
+        },
+        {
+          "key": "bus_city",
+          "kind": "bus",
+          "dims": [
+            3.32,
+            3.405,
+            12.107
+          ],
+          "bodyWidth": 2.55,
+          "wheelbase": 6,
+          "tris": {
+            "lod0": 23014,
+            "lod1": 4548
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.97,
+                0.48,
+                -3
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.97,
+                0.48,
+                -3
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.83,
+                0.48,
+                3
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.83,
+                0.48,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "bus_midi",
+          "kind": "bus",
+          "dims": [
+            3.22,
+            3.295,
+            8.688
+          ],
+          "bodyWidth": 2.45,
+          "wheelbase": 4.2,
+          "tris": {
+            "lod0": 20897,
+            "lod1": 3976
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.93,
+                0.46,
+                -2.1
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.93,
+                0.46,
+                -2.1
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.8,
+                0.46,
+                2.1
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.8,
+                0.46,
+                2.1
+              ]
+            }
+          ]
+        },
+        {
+          "key": "minibus",
+          "kind": "minibus",
+          "dims": [
+            2.87,
+            2.75,
+            6.686
+          ],
+          "bodyWidth": 2.1,
+          "wheelbase": 3.8,
+          "tris": {
+            "lod0": 18204,
+            "lod1": 3609
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0R",
+              "pos": [
+                0.84,
+                0.37,
+                -1.9
+              ]
+            },
+            {
+              "name": "wheel_F0L",
+              "pos": [
+                -0.84,
+                0.37,
+                -1.9
+              ]
+            },
+            {
+              "name": "wheel_R1R",
+              "pos": [
+                0.72,
+                0.37,
+                1.9
+              ]
+            },
+            {
+              "name": "wheel_R1L",
+              "pos": [
+                -0.72,
+                0.37,
+                1.9
+              ]
+            }
+          ]
+        },
+        {
+          "key": "scooter",
+          "kind": "moto",
+          "dims": [
+            0.68,
+            1.77,
+            1.94
+          ],
+          "bodyWidth": 0.78,
+          "wheelbase": 1.36,
+          "tris": {
+            "lod0": 6738,
+            "lod1": 2044
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0C",
+              "pos": [
+                0,
+                0.28,
+                -0.68
+              ]
+            },
+            {
+              "name": "wheel_R1C",
+              "pos": [
+                0,
+                0.28,
+                0.68
+              ]
+            }
+          ]
+        },
+        {
+          "key": "moto",
+          "kind": "moto",
+          "dims": [
+            0.68,
+            1.81,
+            1.97
+          ],
+          "bodyWidth": 0.82,
+          "wheelbase": 1.32,
+          "tris": {
+            "lod0": 6298,
+            "lod1": 2126
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0C",
+              "pos": [
+                0,
+                0.3,
+                -0.66
+              ]
+            },
+            {
+              "name": "wheel_R1C",
+              "pos": [
+                0,
+                0.3,
+                0.66
+              ]
+            }
+          ]
+        }
+      ],
+      "material": "one shared atlas material (1024 colour JPEG + 1024 ORM PNG: R paint mask, G roughness, B metalness), vertex AO in COLOR_0 (Cycles bake); glass-<key> meshes are drawn by the game with a separate transparent tinted glass material",
+      "nodes": "root <key> with <key>_lod0 and <key>_lod1; parts <part>-<key>; glass-<key> (LOD0 window glass), cabin-<key> (LOD0 interior: seats, dashboard, steering wheel, pillars, seated driver and bus passengers); light_head/tail/brake/ind_*/rev/drl/fog, plate_*, dest_*, taxi_sign carry emissive roles by name",
+      "notes": "Self-made procedural fleet for Yerevan traffic (no third-party models, no real brands). Taxi = sedan_mid + taxi_kit. v2: see-through tinted glass, cabin interiors with seated drivers (and passengers in buses and marshrutka), rebaked vertex AO; normals stored as KHR_mesh_quantization bytes, UVs as normalized shorts.",
+      "license": "Vehicles, interiors and textures: original work for this project. Seated drivers and passengers: Microsoft Rocketbox avatar Male_Adult_07 (MIT, Copyright (c) 2020 Microsoft), posed, decimated and re-mapped into the vehicle atlas.",
+      "source": "https://github.com/microsoft/Microsoft-Rocketbox"
+    },
+    {
+      "file": "people/people.json",
+      "kind": "person_manifest",
+      "bytes": 22737,
+      "notes": "Skeletons (male and female rigs, 54 bones), clip table and avatar list for src/game/humans.js. Loaded by loadHumans(), not by loader.js.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/clips.bin",
+      "kind": "person_clips",
+      "bytes": 1441504,
+      "animations": [
+        "walk",
+        "walk_slow",
+        "walk_fast",
+        "idle",
+        "idle2",
+        "look",
+        "talk",
+        "listen",
+        "phone_talk",
+        "phone_text",
+        "sit",
+        "sit_look",
+        "sit_down",
+        "stand_up",
+        "wave",
+        "hold",
+        "angry",
+        "touch_face",
+        "sit_talk",
+        "sit_phone",
+        "sit_angry",
+        "walk_phone"
+      ],
+      "notes": "Float32 local bone rotations and pelvis positions per gender for the clips listed. Baked at load into a bone matrix texture (RGBA32F, 3 texels per bone) for GPU skinning; hold_rail, hold_pole and sit_fan are derived at load with IK.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f02.glb",
+      "kind": "person",
+      "id": "f02",
+      "gender": "f",
+      "tags": [
+        "office"
+      ],
+      "height": 1.731,
+      "bytes": 514140,
+      "tris": {
+        "near": 8940,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f02_body",
+        "f02_head",
+        "f02_opacity",
+        "f02_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f03.glb",
+      "kind": "person",
+      "id": "f03",
+      "gender": "f",
+      "tags": [
+        "summer",
+        "young"
+      ],
+      "height": 1.739,
+      "bytes": 498756,
+      "tris": {
+        "near": 9208,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f03_body",
+        "f03_head",
+        "f03_opacity",
+        "f03_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f05.glb",
+      "kind": "person",
+      "id": "f05",
+      "gender": "f",
+      "tags": [
+        "casual"
+      ],
+      "height": 1.736,
+      "bytes": 539136,
+      "tris": {
+        "near": 8288,
+        "far": 1898
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f05_body",
+        "f05_head",
+        "f05_opacity",
+        "f05_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f07.glb",
+      "kind": "person",
+      "id": "f07",
+      "gender": "f",
+      "tags": [
+        "casual"
+      ],
+      "height": 1.722,
+      "bytes": 459280,
+      "tris": {
+        "near": 8308,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f07_body",
+        "f07_head",
+        "f07_opacity",
+        "f07_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f08.glb",
+      "kind": "person",
+      "id": "f08",
+      "gender": "f",
+      "tags": [
+        "summer",
+        "young"
+      ],
+      "height": 1.735,
+      "bytes": 461924,
+      "tris": {
+        "near": 8276,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f08_body",
+        "f08_head",
+        "f08_opacity",
+        "f08_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f11.glb",
+      "kind": "person",
+      "id": "f11",
+      "gender": "f",
+      "tags": [
+        "casual"
+      ],
+      "height": 1.736,
+      "bytes": 470076,
+      "tris": {
+        "near": 8896,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f11_body",
+        "f11_head",
+        "f11_opacity",
+        "f11_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/f14.glb",
+      "kind": "person",
+      "id": "f14",
+      "gender": "f",
+      "tags": [
+        "office"
+      ],
+      "height": 1.739,
+      "bytes": 586452,
+      "tris": {
+        "near": 8724,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "f14_body",
+        "f14_head",
+        "f14_opacity",
+        "f14_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/fb02.glb",
+      "kind": "person",
+      "id": "fb02",
+      "gender": "f",
+      "tags": [
+        "older",
+        "office"
+      ],
+      "height": 1.729,
+      "bytes": 577360,
+      "tris": {
+        "near": 8640,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "fb02_body",
+        "fb02_head",
+        "fb02_opacity",
+        "fb02_glasses",
+        "fb02_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m01.glb",
+      "kind": "person",
+      "id": "m01",
+      "gender": "m",
+      "tags": [
+        "summer",
+        "young"
+      ],
+      "height": 1.823,
+      "bytes": 456964,
+      "tris": {
+        "near": 7440,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m01_body",
+        "m01_head",
+        "m01_opacity",
+        "m01_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m02.glb",
+      "kind": "person",
+      "id": "m02",
+      "gender": "m",
+      "tags": [
+        "casual"
+      ],
+      "height": 1.822,
+      "bytes": 393208,
+      "tris": {
+        "near": 7312,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m02_body",
+        "m02_head",
+        "m02_opacity",
+        "m02_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m03.glb",
+      "kind": "person",
+      "id": "m03",
+      "gender": "m",
+      "tags": [
+        "older"
+      ],
+      "height": 1.806,
+      "bytes": 563352,
+      "tris": {
+        "near": 7200,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m03_body",
+        "m03_head",
+        "m03_opacity",
+        "m03_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m05.glb",
+      "kind": "person",
+      "id": "m05",
+      "gender": "m",
+      "tags": [
+        "older"
+      ],
+      "height": 1.812,
+      "bytes": 438592,
+      "tris": {
+        "near": 7836,
+        "far": 1900
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m05_body",
+        "m05_head",
+        "m05_opacity",
+        "m05_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m09.glb",
+      "kind": "person",
+      "id": "m09",
+      "gender": "m",
+      "tags": [
+        "summer",
+        "young"
+      ],
+      "height": 1.821,
+      "bytes": 433464,
+      "tris": {
+        "near": 7426,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m09_body",
+        "m09_head",
+        "m09_opacity",
+        "m09_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m10.glb",
+      "kind": "person",
+      "id": "m10",
+      "gender": "m",
+      "tags": [
+        "casual",
+        "young"
+      ],
+      "height": 1.829,
+      "bytes": 379892,
+      "tris": {
+        "near": 6732,
+        "far": 1898
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m10_body",
+        "m10_head",
+        "m10_opacity",
+        "m10_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m11.glb",
+      "kind": "person",
+      "id": "m11",
+      "gender": "m",
+      "tags": [
+        "summer"
+      ],
+      "height": 1.802,
+      "bytes": 320408,
+      "tris": {
+        "near": 6740,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m11_body",
+        "m11_head",
+        "m11_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m14.glb",
+      "kind": "person",
+      "id": "m14",
+      "gender": "m",
+      "tags": [
+        "older",
+        "office"
+      ],
+      "height": 1.795,
+      "bytes": 309772,
+      "tris": {
+        "near": 6842,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m14_body",
+        "m14_head",
+        "m14_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "people/m08.glb",
+      "kind": "person",
+      "id": "m08",
+      "gender": "m",
+      "tags": [
+        "driver"
+      ],
+      "height": 1.825,
+      "bytes": 410856,
+      "tris": {
+        "near": 7364,
+        "far": 1899
+      },
+      "nodes": [
+        "near",
+        "far"
+      ],
+      "materials": [
+        "m08_body",
+        "m08_head",
+        "m08_opacity",
+        "m08_far"
+      ],
+      "extensions": [
+        "KHR_mesh_quantization",
+        "EXT_texture_webp"
+      ],
+      "notes": "Unskinned glTF: JOINTS_0/WEIGHTS_0 index the shared gender skeleton in people.json. Node near (full mesh, 1024 px WebP textures) and far (decimated, one atlas). Origin between the feet, faces -z, +y up, metres.",
+      "license": "MIT",
+      "source": "Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox, MIT License"
+    },
+    {
+      "file": "car_courier.glb",
+      "kind": "car",
+      "bytes": 1050816,
+      "models": [
+        {
+          "key": "moto",
+          "kind": "moto",
+          "tris": {
+            "lod0": 10745,
+            "lod1": 2462
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0C",
+              "pos": [
+                0,
+                0.3,
+                -0.66
+              ]
+            },
+            {
+              "name": "wheel_R1C",
+              "pos": [
+                0,
+                0.3,
+                0.66
+              ]
+            }
+          ],
+          "dims": [
+            0.68,
+            1.896,
+            1.97
+          ],
+          "bodyWidth": 0.82,
+          "wheelbase": 1.32
+        },
+        {
+          "key": "scooter",
+          "kind": "moto",
+          "tris": {
+            "lod0": 11185,
+            "lod1": 2462
+          },
+          "wheels": [
+            {
+              "name": "wheel_F0C",
+              "pos": [
+                0,
+                0.28,
+                -0.68
+              ]
+            },
+            {
+              "name": "wheel_R1C",
+              "pos": [
+                0,
+                0.28,
+                0.68
+              ]
+            }
+          ],
+          "dims": [
+            0.68,
+            1.781,
+            1.94
+          ],
+          "bodyWidth": 0.78,
+          "wheelbase": 1.36
+        }
+      ],
+      "material": "one atlas material (1024 colour JPEG + 1024 ORM PNG: R paint mask, G roughness, B metalness); top-left quadrant = car_traffic atlas at half scale (plate and sign strides halved), top-right = rider body, bottom-left = rider head, bottom-right = helmet swatches; vertex AO in COLOR_0",
+      "nodes": "root <key> with <key>_lod0 and <key>_lod1; parts <part>-<key>; rider-<key> is the posed courier; wheel_F0C/R1C pivots at the axles; light_* and plate_* carry emissive roles by name",
+      "notes": "Delivery scooter and motorcycle with a seated courier rider (South Asian man in a courier jacket and open-face helmet). Jacket, helmet and delivery box follow the per-instance courier colour (yellow, orange, green). Vehicle bodies from car_traffic.glb; LOD1 is a decimated merge.",
+      "license": "Rider: Microsoft Rocketbox avatar Male_Adult_17 (MIT, Copyright (c) 2020 Microsoft), posed, re-textured and helmet added for this project. Vehicles, helmet, box and textures otherwise original work for this project.",
+      "source": "https://github.com/microsoft/Microsoft-Rocketbox"
     }
   ]
 }
