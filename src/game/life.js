@@ -27,6 +27,9 @@ const RESCAN = 2;
 const FOG_LOW = Math.log(1e-4);
 const FOG_HIGH = Math.log(1.2e-2);
 const CAB_REACH = 4;
+const camPos = new Vector3();
+const camFwd = new Vector3();
+const probe = new Vector3();
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -85,6 +88,8 @@ export function createLife(app, options = {}) {
   const fx = createFx(world);
   const birds = createBirds(world, options.flocks ? { flocks: options.flocks } : {});
   let busRef = null;
+  const vfxEnv = { wet: 0, snow: 0 };
+  const birdEnv = { day: 1, rain: 0, snow: 0, fog: 0, light: 0 };
   const vfx = createVehicleFx(world, fx, {
     traffic: () => world.traffic,
     bus: () => busRef,
@@ -116,6 +121,9 @@ export function createLife(app, options = {}) {
   let audioBound = false;
   let mutedNow = null;
   let crowdFactor = -1;
+  let staticTries = 0;
+  let staticDone = false;
+  let lightsRef = null;
 
   function patchVehicle(object) {
     forEachMaterial(object, (m) => {
@@ -232,7 +240,53 @@ export function createLife(app, options = {}) {
     return null;
   }
 
+  function patchStatic() {
+    staticTries++;
+    let outer = false;
+    let boards = false;
+    app.scene.traverse((node) => {
+      const m = node.material;
+      if (!m || Array.isArray(m) || !m.isMeshStandardMaterial || m.transparent || m.userData.wxKind) {
+        return;
+      }
+      if (m.name === 'outerCity') {
+        weather.patchMaterial(m, 'wall');
+        outer = true;
+      } else if (m.name === 'billboardPrint' || m.name === 'billboardLit' || m.name === 'billboardSteel') {
+        weather.patchMaterial(m, 'metal');
+        boards = true;
+      }
+    });
+    staticDone = (outer && boards) || staticTries >= 8;
+  }
+
+  function patchLights() {
+    if (lightsRef && lightsRef.parent) {
+      return;
+    }
+    lightsRef = null;
+    if (!world.traffic) {
+      return;
+    }
+    const lights = app.scene.getObjectByName('traffic-lights');
+    if (!lights) {
+      return;
+    }
+    lightsRef = lights;
+    forEachMaterial(lights, (m) => {
+      if (m.isMeshStandardMaterial && !m.transparent && !m.userData.wxKind) {
+        weather.patchMaterial(m, 'metal');
+      }
+    });
+  }
+
   function rescan() {
+    if (!staticDone && app.scene) {
+      patchStatic();
+    }
+    if (app.scene) {
+      patchLights();
+    }
     const traffic = world.traffic;
     if (traffic !== trafficRef) {
       trafficRef = traffic || null;
@@ -295,6 +349,44 @@ export function createLife(app, options = {}) {
     }
   }
 
+  function updateLens(g, day, fog) {
+    const u = app.post && app.post.gradePass && app.post.gradePass.uniforms;
+    if (!u || !u.uSunAmt || !u.uHaze) {
+      return;
+    }
+    const atm = app.atmosphere;
+    const cam = app.camera;
+    if (!atm || !atm.sunDir || !cam) {
+      u.uSunAmt.value = 0;
+      u.uHaze.value = 0;
+      return;
+    }
+    cam.getWorldPosition(camPos);
+    cam.getWorldDirection(camFwd);
+    const sun = atm.sunDir;
+    const clearSky = (1 - g.overcast) * (1 - g.overcast) * (1 - fog) * (1 - 0.7 * g.rain) * (1 - 0.7 * g.snow);
+    const facing = camFwd.dot(sun);
+    let amt = 0;
+    if (facing > 0.1 && sun.y > -0.03) {
+      probe.copy(sun).multiplyScalar(5000).add(camPos).project(cam);
+      u.uSunUv.value.set(probe.x * 0.5 + 0.5, probe.y * 0.5 + 0.5);
+      amt = clamp01((facing - 0.1) * 4) * clamp01(day * 1.4) * clearSky;
+    }
+    u.uSunAmt.value = amt;
+    const bs = busRef && busRef.state;
+    const temp = bs && Number.isFinite(bs.outsideTemp) ? bs.outsideTemp : 0;
+    const flat = camFwd.x * camFwd.x + camFwd.z * camFwd.z;
+    let haze = 0;
+    if (flat > 0.25 && temp > 27) {
+      const inv = 1 / Math.sqrt(flat);
+      probe.set(camFwd.x * inv * 20000, 0, camFwd.z * inv * 20000).add(camPos).project(cam);
+      u.uHorizon.value = probe.y * 0.5 + 0.5;
+      u.uNearFar.value.set(cam.near, cam.far);
+      haze = clamp01((temp - 27) / 6) * clamp01(sun.y * 3) * day * clearSky * (1 - g.wet);
+    }
+    u.uHaze.value = haze;
+  }
+
   function update(dt) {
     if (world.bus !== busRef) {
       attachBus(world.bus);
@@ -311,7 +403,7 @@ export function createLife(app, options = {}) {
       weather.setMuted(mute);
       mutedNow = mute;
     }
-    const g = weather.get();
+    const g = weather.snapshot();
     view = currentView();
     const cab = view === 'cab';
     weather.setInside(cab);
@@ -325,8 +417,16 @@ export function createLife(app, options = {}) {
     const atm = app.atmosphere;
     const fog = clamp01((Math.log(Math.max(1e-6, g.fogDensity)) - FOG_LOW) / (FOG_HIGH - FOG_LOW));
     const day = atm ? atm.dayFactor : 1;
-    birds.update(dt, { day, rain: g.rain, snow: g.snow, fog, light: 0.02 + 0.03 * day * (1 - g.overcast * 0.5) });
-    vfx.update(dt, { wet: g.wet, snow: g.snowCover });
+    birdEnv.day = day;
+    birdEnv.rain = g.rain;
+    birdEnv.snow = g.snow;
+    birdEnv.fog = fog;
+    birdEnv.light = 0.02 + 0.03 * day * (1 - g.overcast * 0.5);
+    birds.update(dt, birdEnv);
+    vfxEnv.wet = g.wet;
+    vfxEnv.snow = g.snowCover;
+    vfx.update(dt, vfxEnv);
+    updateLens(g, day, fog);
     fx.update(dt);
   }
 

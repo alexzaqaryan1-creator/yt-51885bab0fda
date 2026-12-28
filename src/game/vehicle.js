@@ -1,5 +1,6 @@
-import { createBusModel } from './busmodel.js';
+import { createBusModel, modelConfig } from './busmodel.js';
 import { createCollider, makeBox, setBox } from './collide.js';
+import { getSpec, pickLivery, pickInterior, pickDecorations } from './fleetspec.js';
 
 export const PHYSICS_STEP = 1 / 120;
 const MAX_STEPS = 24;
@@ -9,6 +10,11 @@ const KMH = 3.6;
 const BRAKE_DELAY_SLOTS = 24;
 const ON_ROAD_PERIOD = 0.2;
 const OBSTACLE_RADIUS = 16;
+const POLE_LENGTH = 6;
+const POLE_REST = Math.PI / 180;
+const POLE_YAW_LIMIT = 0.62;
+const POLE_RAISE_TIME = 3;
+const DEWIRE_TIME = 0.35;
 const COLLISION_HOLD = 0.35;
 const COLLISION_GAP = 1.0;
 const DOOR_MAX_SPEED = 0.3;
@@ -119,6 +125,175 @@ export const VEHICLE_SPECS = {
   }
 };
 
+const KIND_OF = { minibus: 'minibus', midibus: 'midibus', bus12: 'bus', bus: 'bus', trolleybus: 'trolleybus', artic18: 'artic18' };
+
+function derive(base, extra) {
+  return { ...base, ...extra };
+}
+
+VEHICLE_SPECS.minibus = derive(VEHICLE_SPECS.bus, {
+  kind: 'minibus',
+  asset: 'fleet/minibus',
+  file: 'fleet/minibus.glb',
+  length: 6.72,
+  width: 2.0,
+  height: 2.98,
+  wheelbase: 4.47,
+  trackFront: 1.71,
+  trackRear: 1.71,
+  wheelRadius: 0.364,
+  bodyCentreZ: 0.2,
+  massEmpty: 3500,
+  wheelInertia: 4,
+  wheelCount: 4,
+  idleRpm: 750,
+  limiterRpm: 3800,
+  torqueRpm: [0, 700, 800, 1000, 1400, 2000, 2600, 3200, 3600, 3800, 3900],
+  torqueNm: [0, 180, 230, 320, 400, 400, 380, 320, 260, 200, 0],
+  engineInertia: 0.6,
+  frictionBase: 12,
+  frictionPerRpm: 0.012,
+  stallRpm: 2000,
+  stallTorque: 400,
+  stallRatio: 2.0,
+  gears: [4.71, 2.53, 1.67, 1.23, 1.0, 0.79],
+  reverseRatio: 4.2,
+  finalDrive: 4.1,
+  gearTorqueLimit: [0.8, 1, 1, 1, 1, 1],
+  accelLimit: 1.7,
+  upLight: [13, 24, 37, 50, 62],
+  upFull: [19, 34, 52, 70, 86],
+  downLight: [8, 16, 26, 37, 48],
+  downFull: [14, 26, 40, 54, 68],
+  shiftTime: 0.35,
+  shiftGap: 0.6,
+  lockupMinRpm: 1100,
+  unlockRpm: 950,
+  governorKmh: 95,
+  reverseAccel: 0.8,
+  cda: 3.6,
+  brakeDecel: 7.2,
+  retarderForce: 1800,
+  doorTime: 1.6,
+  steerRate: 48 * Math.PI / 180,
+  steerTurns: 1.75,
+  steerFadeSpeed: 10,
+  understeer: 0.03,
+  latLimit: 0.7 * G,
+  yawLag: 0.09,
+  pitchGain: 0.006,
+  rollGain: 0.014,
+  pitchHz: 1.4,
+  rollHz: 1.1,
+  kneelRoll: 0,
+  kneelDrop: 0,
+  heaveHz: 1.35,
+  unsprungFront: 110,
+  unsprungRear: 150,
+  tyreFront: 280000,
+  tyreRear: 350000,
+  tyreDamping: 600,
+  springHalfFront: 0.62,
+  springHalfRear: 0.6,
+  antiRoll: 50000,
+  rollDamping: 6000,
+  driverLocal: [-0.5, -1.3]
+});
+
+VEHICLE_SPECS.midibus = derive(VEHICLE_SPECS.bus, {
+  kind: 'midibus',
+  asset: 'fleet/midibus',
+  file: 'fleet/midibus.glb',
+  length: 9.35,
+  wheelbase: 4.55,
+  bodyCentreZ: -0.3,
+  massEmpty: 8200,
+  wheelInertia: 18,
+  torqueRpm: [0, 500, 600, 800, 1000, 1200, 1600, 1900, 2200, 2400, 2500, 2650],
+  torqueNm: [0, 380, 500, 680, 830, 890, 890, 860, 780, 690, 630, 0],
+  limiterRpm: 2500,
+  engineInertia: 2.2,
+  stallRpm: 1750,
+  stallTorque: 900,
+  finalDrive: 5.4,
+  accelLimit: 1.4,
+  upLight: [13, 22, 33, 46, 58],
+  upFull: [18, 31, 43, 58, 71],
+  downLight: [7, 15, 23, 34, 46],
+  downFull: [13, 23, 34, 47, 59],
+  governorKmh: 85,
+  cda: 5.6,
+  brakeDecel: 6.8,
+  retarderForce: 10000,
+  steerRate: 42 * Math.PI / 180,
+  unsprungFront: 300,
+  unsprungRear: 420,
+  tyreFront: 800000,
+  tyreRear: 1300000,
+  antiRoll: 180000,
+  rollDamping: 24000,
+  driverLocal: [-0.72, -3.75]
+});
+
+VEHICLE_SPECS.trolleybus = derive(VEHICLE_SPECS.bus, {
+  kind: 'trolleybus',
+  asset: 'trolleybus',
+  file: 'trolleybus.glb',
+  electric: true,
+  massEmpty: 12800,
+  idleRpm: 0,
+  limiterRpm: 4200,
+  motorTorque: 900,
+  motorPower: 175000,
+  motorInertia: 1.2,
+  gears: [1],
+  reverseRatio: 1,
+  finalDrive: 10.4,
+  gearTorqueLimit: [1],
+  efficiency: 0.92,
+  accelLimit: 1.45,
+  reverseAccel: 0.7,
+  shiftTime: 0.15,
+  shiftGap: 0.2,
+  governorKmh: 65,
+  brakeDecel: 6.8,
+  retarderForce: 26000,
+  retarderTime: 0.15,
+  regenCoast: 0.32,
+  offWireShare: 0.18,
+  offWireKmh: 15
+});
+
+VEHICLE_SPECS.artic18 = derive(VEHICLE_SPECS.bus, {
+  kind: 'artic18',
+  asset: 'fleet/artic18',
+  file: 'fleet/artic18.glb',
+  length: 18.32,
+  bodyCentreZ: 3.51,
+  massEmpty: 17500,
+  wheelCount: 10,
+  torqueNm: [0, 650, 875, 1150, 1400, 1500, 1500, 1460, 1310, 1160, 1060, 0],
+  engineInertia: 4.0,
+  stallTorque: 1500,
+  finalDrive: 5.9,
+  accelLimit: 1.0,
+  upLight: [12, 20, 30, 42, 53],
+  upFull: [16, 28, 40, 53, 65],
+  downLight: [7, 14, 21, 31, 42],
+  downFull: [12, 21, 31, 43, 54],
+  governorKmh: 75,
+  cda: 6.6,
+  brakeDecel: 6.2,
+  retarderForce: 20000,
+  steerRate: 34 * Math.PI / 180,
+  articulated: true,
+  hitchZ: 4.17,
+  trailerAxleZ: 9.27,
+  trailerRearZ: 12.67,
+  articulationLimit: 46 * Math.PI / 180,
+  antiJackknife: 38 * Math.PI / 180
+});
+
 function lerpTable(xs, ys, x) {
   if (x <= xs[0]) {
     return ys[0];
@@ -184,10 +359,25 @@ export function solarLoad(hours) {
   return Math.sin(((h - 6) / 14) * Math.PI);
 }
 
+export function vehicleKindOf(id) {
+  return KIND_OF[id] || 'bus';
+}
+
+function lockForRadius(radius, wheelbase, track) {
+  const r2 = radius * radius - wheelbase * wheelbase;
+  if (!(radius > 0) || !(r2 > 0)) {
+    return 0;
+  }
+  const inner = Math.sqrt(r2) - track / 2;
+  return inner > 0.5 ? Math.atan(wheelbase / inner) : 0;
+}
+
 export function specFromManifest(kind, manifest) {
-  const base = VEHICLE_SPECS[kind] || VEHICLE_SPECS.bus;
+  const vehicleKind = VEHICLE_SPECS[kind] ? kind : vehicleKindOf(kind);
+  const base = VEHICLE_SPECS[vehicleKind] || VEHICLE_SPECS.bus;
   const spec = { ...base };
-  const entry = manifest && Array.isArray(manifest.assets) ? manifest.assets.find((a) => a.kind === kind || a.file === base.file) : null;
+  const list = manifest && Array.isArray(manifest.assets) ? manifest.assets : [];
+  const entry = list.find((a) => a.file === base.file && !a.lodOf) || list.find((a) => a.kind === vehicleKind && !a.lodOf) || null;
   if (entry) {
     if (entry.wheelbase > 0) spec.wheelbase = entry.wheelbase;
     if (entry.wheelRadius > 0) spec.wheelRadius = entry.wheelRadius;
@@ -200,6 +390,9 @@ export function specFromManifest(kind, manifest) {
     if (entry.bodyBounds) {
       spec.bodyCentreZ = (entry.bodyBounds.min[2] + entry.bodyBounds.max[2]) / 2;
       spec.groundClearance = entry.bodyBounds.min[1];
+      spec.bodyFrontZ = entry.bodyBounds.min[2];
+      spec.bodyRearZ = entry.bodyBounds.max[2];
+      spec.bodyTopY = entry.bodyBounds.max[1];
     }
     if (Array.isArray(entry.dims)) {
       spec.height = entry.dims[1];
@@ -207,6 +400,40 @@ export function specFromManifest(kind, manifest) {
     if (Array.isArray(entry.doors)) {
       spec.doorDefs = entry.doors;
     }
+    if (entry.articulated && Array.isArray(entry.articulated.hitch)) {
+      spec.hitchZ = entry.articulated.hitch[2];
+      if (entry.articulated.trailerAxleZ > 0) spec.trailerAxleZ = entry.articulated.trailerAxleZ;
+    }
+  }
+  if (!Number.isFinite(spec.bodyFrontZ)) {
+    spec.bodyFrontZ = spec.bodyCentreZ - spec.length / 2;
+    spec.bodyRearZ = spec.bodyCentreZ + spec.length / 2;
+  }
+  const fleet = getSpec(vehicleKind === 'bus' ? 'bus12' : vehicleKind);
+  if (fleet) {
+    spec.vehicleId = fleet.id;
+    spec.seats = fleet.seats;
+    spec.standing = fleet.standing;
+    spec.capacity = fleet.seats + fleet.standing;
+    spec.turnRadius = fleet.turnRadiusM;
+    spec.engine = fleet.engine;
+    spec.needsWires = !!fleet.needsWires;
+    const lock = lockForRadius(fleet.turnRadiusM, spec.wheelbase, spec.trackFront);
+    if (lock > 0.3 && lock < 0.85) {
+      spec.steerLock = lock;
+    }
+  }
+  if (spec.articulated) {
+    spec.trailerArm = spec.trailerAxleZ - spec.hitchZ;
+    spec.frontLength = spec.hitchZ - spec.bodyFrontZ;
+    spec.frontCentreZ = (spec.hitchZ + spec.bodyFrontZ) / 2;
+    spec.trailerLength = spec.bodyRearZ - spec.hitchZ;
+    spec.trailerCentre = spec.trailerLength / 2;
+    spec.pitchLength = spec.frontLength;
+  } else {
+    spec.frontLength = spec.length;
+    spec.frontCentreZ = spec.bodyCentreZ;
+    spec.pitchLength = spec.length;
   }
   spec.doorLocal = doorLocalFrom(spec.doorDefs, spec.width);
   return spec;
@@ -221,8 +448,9 @@ function doorLocalFrom(doors, width) {
     }
     const key = Number(m[1]);
     const g = groups.get(key) || { x: -Infinity, z: 0, n: 0 };
-    g.x = Math.max(g.x, d.pivot[0]);
-    g.z += d.pivot[2];
+    const at = Array.isArray(d.centre) ? d.centre : d.pivot;
+    g.x = Math.max(g.x, at[0]);
+    g.z += at[2];
     g.n++;
     groups.set(key, g);
   }
@@ -358,6 +586,18 @@ export function createBusPhysics(spec, env = {}) {
     wheelDrop,
     loadPitch: 0,
     loadRoll: 0,
+    wirePower: 1,
+    regen: 0,
+    articulation: 0,
+    trailerX: 0,
+    trailerY: 0,
+    trailerZ: 0,
+    trailerHeading: 0,
+    trailerPitch: 0,
+    trailerRoll: 0,
+    trailerBodyRoll: 0,
+    trailerYawRate: 0,
+    jackknifeGuard: false,
     time: 0
   };
 
@@ -457,7 +697,7 @@ export function createBusPhysics(spec, env = {}) {
     const wh = 2 * Math.PI * S.heaveHz;
     const kS = corner * wh * wh;
     const cS = 2 * S.heaveZeta * Math.sqrt(kS * corner);
-    const iPitch = ms * (S.length * S.length / 12) * S.pitchInertia;
+    const iPitch = ms * (S.pitchLength * S.pitchLength / 12) * S.pitchInertia;
     const iRoll = ms * (S.width * S.width + S.height * S.height) / 12;
     let fz0 = 0;
     let mPitch = 0;
@@ -596,6 +836,82 @@ export function createBusPhysics(spec, env = {}) {
   }
 
   const ground = { y: 0, pitch: 0, roll: 0 };
+  const trail = { x: 0, z: 0, hx: 0, hz: 0, heading: 0, phi: 0, limited: false };
+  const tbox = makeBox();
+
+  function wrapAngle(a) {
+    return Math.atan2(Math.sin(a), Math.cos(a));
+  }
+
+  function followTrailer(x, z, heading, out) {
+    const s = Math.sin(heading);
+    const c = Math.cos(heading);
+    const hx = x - s * S.hitchZ;
+    const hz = z + c * S.hitchZ;
+    let dx = state.trailerX - hx;
+    let dz = state.trailerZ - hz;
+    if (!(dx * dx + dz * dz > 1e-8)) {
+      dx = -s;
+      dz = c;
+    }
+    let phi = wrapAngle(Math.atan2(-dx, dz) - heading);
+    out.limited = false;
+    if (phi > S.articulationLimit) {
+      phi = S.articulationLimit;
+      out.limited = true;
+    } else if (phi < -S.articulationLimit) {
+      phi = -S.articulationLimit;
+      out.limited = true;
+    }
+    const th = wrapAngle(heading + phi);
+    out.phi = phi;
+    out.heading = th;
+    out.hx = hx;
+    out.hz = hz;
+    out.x = hx - Math.sin(th) * S.trailerArm;
+    out.z = hz + Math.cos(th) * S.trailerArm;
+    return out;
+  }
+
+  function trailerGround(fresh, h) {
+    const th = state.trailerHeading;
+    const rx = Math.cos(th) * S.trackRear * 0.5;
+    const rz = Math.sin(th) * S.trackRear * 0.5;
+    const hint = fresh ? state.y : state.trailerY;
+    const yl = sampleHeight(state.trailerX - rx, state.trailerZ - rz, hint);
+    const yr = sampleHeight(state.trailerX + rx, state.trailerZ + rz, hint);
+    const target = (yl + yr) * 0.5;
+    const k = fresh ? 1 : expBlend(h, S.groundLag);
+    state.trailerY += (target - state.trailerY) * k;
+    if (Math.abs(target - state.trailerY) > 20) {
+      state.trailerY = target;
+    }
+    const hitchY = state.y - Math.sin(state.groundPitch) * S.hitchZ;
+    const pitchAbs = Math.atan2(hitchY - state.trailerY, S.trailerArm);
+    const rollAbs = Math.atan2(yr - yl, S.trackRear);
+    const pitchRel = clamp(pitchAbs - state.groundPitch, -0.2, 0.2);
+    const rollRel = clamp(rollAbs - state.groundRoll, -0.15, 0.15);
+    state.trailerPitch += (pitchRel - state.trailerPitch) * k;
+    state.trailerRoll += (rollRel - state.trailerRoll) * k;
+    const lat = Math.abs(sim.v) > 0.05 ? sim.v * state.trailerYawRate : 0;
+    const rollTarget = S.rollGain * clamp(lat, -10, 10) + state.bumpRoll * 0.5;
+    state.trailerBodyRoll += (rollTarget - state.trailerBodyRoll) * (fresh ? 1 : expBlend(h, 0.35));
+  }
+
+  function placeTrailer() {
+    const s = Math.sin(state.heading);
+    const c = Math.cos(state.heading);
+    state.trailerX = state.x - s * S.trailerAxleZ;
+    state.trailerZ = state.z + c * S.trailerAxleZ;
+    state.trailerHeading = state.heading;
+    state.articulation = 0;
+    state.trailerYawRate = 0;
+    state.trailerPitch = 0;
+    state.trailerRoll = 0;
+    state.trailerBodyRoll = 0;
+    state.trailerY = state.y;
+    trailerGround(true, 0);
+  }
 
   function place(x, z, heading, hintY) {
     state.x = finite(x, 0);
@@ -638,6 +954,9 @@ export function createBusPhysics(spec, env = {}) {
     state.latAccel = 0;
     state.jerk = 0;
     resetSuspension();
+    if (S.articulated) {
+      placeTrailer();
+    }
   }
 
   function engineTorqueMax(omega) {
@@ -787,83 +1106,109 @@ export function createBusPhysics(spec, env = {}) {
     }
     sim.ratio = ratio;
     const r = S.wheelRadius;
-    const omegaT = v0 / r * ratio;
-    const omegaE = sim.omegaE;
     let fuel = throttle;
-    const idleNeed = clamp((idleOmega - omegaE) / 8, 0, 1);
-    fuel = Math.max(fuel, idleNeed);
-    if (omegaE > limiterOmega) {
-      fuel *= clamp(1 - (omegaE - limiterOmega) / 8, 0, 1);
-    }
-    const governor = (state.gearIndex < 0 ? S.reverseKmh : S.governorKmh) / KMH;
-    const band = state.gearIndex < 0 ? 0.7 : 1.5;
-    if (state.gearIndex !== 0 && speed0 > governor - band) {
-      fuel = Math.min(fuel, Math.max(idleNeed, clamp((governor - speed0) / (band * 0.8), 0, 1)));
-    }
-    if (state.shifting && state.gearIndex > 0) {
-      fuel = Math.max(idleNeed, fuel * 0.5);
-    }
-
+    let drive = 0;
+    let engineTorque = 0;
+    let turbineTorque = 0;
+    let mEq = m + wheelInertiaMass;
+    let omegaNext = sim.omegaE;
+    let regenForce = 0;
     const sinGrade = Math.sin(state.groundPitch);
     const cosGrade = Math.cos(state.groundPitch);
     const crr = sim.onRoad ? S.crr : S.crrOffRoad;
     const rollForce = crr * m * G * cosGrade;
     const aero = 0.5 * S.airDensity * S.cda * v0 * Math.abs(v0);
     const gradeForce = -m * G * sinGrade;
-    let mEq = m + wheelInertiaMass;
-    let drive = 0;
-    let turbineTorque = 0;
-    let omegaNext = omegaE;
-    const tMax = engineTorqueMax(omegaE);
-    const friction = engineFriction(omegaE);
-    const absRatio = Math.abs(ratio);
-
-    if (ratio !== 0) {
-      const gearLimit = state.gearIndex > 0 ? S.gearTorqueLimit[state.gearIndex - 1] : 0.8;
-      const resist = Math.max(0, rollForce + aero * Math.sign(ratio) - gradeForce * Math.sign(ratio));
-      const allowedForce = m * (state.gearIndex < 0 ? S.reverseAccel : S.accelLimit) + resist;
-      const allowedTurbine = allowedForce * r / (absRatio * S.efficiency);
-      let tr = 1;
-      if (!state.lockup) {
-        const sr = omegaE > 1 ? omegaT / omegaE : 0;
-        tr = sr <= 0 ? S.stallRatio : sr < S.couplingRatio ? S.stallRatio - (S.stallRatio - 1) * sr / S.couplingRatio : 1;
+    if (S.electric) {
+      const omegaM = Math.abs(v0 / r * ratio);
+      const share = state.wirePower;
+      const tAvail = ratio === 0 ? 0 : Math.min(S.motorTorque, S.motorPower / Math.max(omegaM, 1)) * share;
+      const limitKmh = share < 0.99 ? Math.min(S.governorKmh, S.offWireKmh) : S.governorKmh;
+      const governor = (state.gearIndex < 0 ? S.reverseKmh : limitKmh) / KMH;
+      const band = state.gearIndex < 0 ? 0.7 : 1.5;
+      if (state.gearIndex !== 0 && speed0 > governor - band) {
+        fuel = Math.min(fuel, clamp((governor - speed0) / (band * 0.8), 0, 1));
       }
-      const capTorque = Math.min(tMax * gearLimit, allowedTurbine / tr + friction);
-      if (tMax > 1) {
-        fuel = Math.max(idleNeed, Math.min(fuel, capTorque / tMax));
+      if (ratio !== 0 && tAvail > 1) {
+        const resist = Math.max(0, rollForce + aero * Math.sign(ratio) - gradeForce * Math.sign(ratio));
+        const allowedForce = m * (state.gearIndex < 0 ? S.reverseAccel : S.accelLimit) + resist;
+        fuel = Math.min(fuel, allowedForce * r / (Math.abs(ratio) * S.efficiency) / tAvail);
       }
-    }
-    const engineTorque = fuel * tMax - friction;
-
-    if (ratio === 0) {
-      const load = 0.00002 * omegaE * omegaE;
-      omegaNext = omegaE + h * (engineTorque - load) / S.engineInertia;
-    } else if (state.lockup) {
+      fuel = clamp(fuel, 0, 1);
+      engineTorque = fuel * tAvail;
       drive = engineTorque * ratio * S.efficiency / r;
-      mEq += S.engineInertia * ratio * ratio / (r * r);
+      mEq += S.motorInertia * ratio * ratio / (r * r);
       turbineTorque = engineTorque;
-    } else {
-      const sr = omegaE > 1 ? omegaT / omegaE : 0;
-      let pump;
-      if (sr < 1) {
-        const srp = Math.max(0, sr);
-        const p6 = srp * srp * srp * srp * srp * srp;
-        pump = capacity * omegaE * omegaE * (1 - p6);
-        const tr = sr <= 0 ? S.stallRatio : sr < S.couplingRatio ? S.stallRatio - (S.stallRatio - 1) * sr / S.couplingRatio : 1;
-        turbineTorque = pump * tr;
-      } else {
-        const inv = omegaT > 1e-6 ? omegaE / omegaT : 1;
-        const i6 = inv * inv * inv * inv * inv * inv;
-        pump = -capacity * omegaT * omegaT * (1 - i6);
-        turbineTorque = pump;
+      if (state.gearIndex > 0 && v0 > 0.3 && throttle < 0.02) {
+        regenForce = S.regenCoast * m * clamp(speed0 / 3, 0, 1) * (share > 0 ? 1 : 0.3);
       }
-      omegaNext = omegaE + h * (engineTorque - pump) / S.engineInertia;
-      drive = turbineTorque * ratio * S.efficiency / r;
-    }
+    } else {
+      const omegaT = v0 / r * ratio;
+      const omegaE = sim.omegaE;
+      const idleNeed = clamp((idleOmega - omegaE) / 8, 0, 1);
+      fuel = Math.max(fuel, idleNeed);
+      if (omegaE > limiterOmega) {
+        fuel *= clamp(1 - (omegaE - limiterOmega) / 8, 0, 1);
+      }
+      const governor = (state.gearIndex < 0 ? S.reverseKmh : S.governorKmh) / KMH;
+      const band = state.gearIndex < 0 ? 0.7 : 1.5;
+      if (state.gearIndex !== 0 && speed0 > governor - band) {
+        fuel = Math.min(fuel, Math.max(idleNeed, clamp((governor - speed0) / (band * 0.8), 0, 1)));
+      }
+      if (state.shifting && state.gearIndex > 0) {
+        fuel = Math.max(idleNeed, fuel * 0.5);
+      }
 
+      const tMax = engineTorqueMax(omegaE);
+      const friction = engineFriction(omegaE);
+      const absRatio = Math.abs(ratio);
+
+      if (ratio !== 0) {
+        const gearLimit = state.gearIndex > 0 ? S.gearTorqueLimit[state.gearIndex - 1] : 0.8;
+        const resist = Math.max(0, rollForce + aero * Math.sign(ratio) - gradeForce * Math.sign(ratio));
+        const allowedForce = m * (state.gearIndex < 0 ? S.reverseAccel : S.accelLimit) + resist;
+        const allowedTurbine = allowedForce * r / (absRatio * S.efficiency);
+        let tr = 1;
+        if (!state.lockup) {
+          const sr = omegaE > 1 ? omegaT / omegaE : 0;
+          tr = sr <= 0 ? S.stallRatio : sr < S.couplingRatio ? S.stallRatio - (S.stallRatio - 1) * sr / S.couplingRatio : 1;
+        }
+        const capTorque = Math.min(tMax * gearLimit, allowedTurbine / tr + friction);
+        if (tMax > 1) {
+          fuel = Math.max(idleNeed, Math.min(fuel, capTorque / tMax));
+        }
+      }
+      engineTorque = fuel * tMax - friction;
+
+      if (ratio === 0) {
+        const load = 0.00002 * omegaE * omegaE;
+        omegaNext = omegaE + h * (engineTorque - load) / S.engineInertia;
+      } else if (state.lockup) {
+        drive = engineTorque * ratio * S.efficiency / r;
+        mEq += S.engineInertia * ratio * ratio / (r * r);
+        turbineTorque = engineTorque;
+      } else {
+        const sr = omegaE > 1 ? omegaT / omegaE : 0;
+        let pump;
+        if (sr < 1) {
+          const srp = Math.max(0, sr);
+          const p6 = srp * srp * srp * srp * srp * srp;
+          pump = capacity * omegaE * omegaE * (1 - p6);
+          const tr = sr <= 0 ? S.stallRatio : sr < S.couplingRatio ? S.stallRatio - (S.stallRatio - 1) * sr / S.couplingRatio : 1;
+          turbineTorque = pump * tr;
+        } else {
+          const inv = omegaT > 1e-6 ? omegaE / omegaT : 1;
+          const i6 = inv * inv * inv * inv * inv * inv;
+          pump = -capacity * omegaT * omegaT * (1 - i6);
+          turbineTorque = pump;
+        }
+        omegaNext = omegaE + h * (engineTorque - pump) / S.engineInertia;
+        drive = turbineTorque * ratio * S.efficiency / r;
+      }
+    }
     const brakeDecel = state.brakePressure * S.brakeDecel + sim.parking * S.parkingDecel;
     const holdForce = brakeDecel * m;
-    const retarderForce = sim.retarder * S.retarderForce * clamp(speed0 / 6, 0, 1);
+    const retarderForce = sim.retarder * S.retarderForce * clamp(speed0 / 6, 0, 1) + regenForce;
     const free = drive + gradeForce - aero;
     let v1;
     if (speed0 < 0.05) {
@@ -888,23 +1233,29 @@ export function createBusPhysics(spec, env = {}) {
       v1 = clamp(finite(v1, 0), -80, 80);
     }
 
-    if (ratio !== 0 && state.lockup) {
-      omegaNext = Math.max(v1 / r * ratio, 0);
-    }
-    if (ratio !== 0 && !state.lockup && state.gearIndex >= 2 && !state.shifting && throttle < 0.95) {
-      const tNext = v1 / r * ratio;
-      if (omegaNext > 1 && tNext / omegaNext > 0.9 && tNext * RPM > S.lockupMinRpm) {
-        state.lockup = true;
-        omegaNext = tNext;
+    if (S.electric) {
+      sim.omegaE = Math.min(limiterOmega * 1.08, Math.abs(v1 / r * ratio));
+      state.lockup = ratio !== 0;
+      state.regen = clamp((sim.retarder * S.retarderForce * clamp(speed0 / 6, 0, 1) + regenForce) / (m * 2), 0, 1);
+    } else {
+      if (ratio !== 0 && state.lockup) {
+        omegaNext = Math.max(v1 / r * ratio, 0);
       }
-    }
-    if (state.lockup) {
-      const tNext = v1 / r * ratio;
-      if (tNext * RPM < S.unlockRpm || state.gearIndex < 2 || state.shifting) {
-        state.lockup = false;
+      if (ratio !== 0 && !state.lockup && state.gearIndex >= 2 && !state.shifting && throttle < 0.95) {
+        const tNext = v1 / r * ratio;
+        if (omegaNext > 1 && tNext / omegaNext > 0.9 && tNext * RPM > S.lockupMinRpm) {
+          state.lockup = true;
+          omegaNext = tNext;
+        }
       }
+      if (state.lockup) {
+        const tNext = v1 / r * ratio;
+        if (tNext * RPM < S.unlockRpm || state.gearIndex < 2 || state.shifting) {
+          state.lockup = false;
+        }
+      }
+      sim.omegaE = clamp(finite(omegaNext, idleOmega), 0.5 * idleOmega, limiterOmega * 1.08);
     }
-    sim.omegaE = clamp(finite(omegaNext, idleOmega), 0.5 * idleOmega, limiterOmega * 1.08);
 
     const lockScale = S.steerLock * (0.25 + 0.75 / (1 + (speed0 / S.steerFadeSpeed) * (speed0 / S.steerFadeSpeed)));
     const steerTarget = clamp(finite(input.steer, 0), -1, 1) * lockScale;
@@ -935,9 +1286,9 @@ export function createBusPhysics(spec, env = {}) {
     if (collider) {
       const bs = Math.sin(nh);
       const bc = Math.cos(nh);
-      const ox = -bs * S.bodyCentreZ;
-      const oz = bc * S.bodyCentreZ;
-      setBox(box, nx + ox, nz + oz, nh, S.width / 2, S.length / 2);
+      const ox = -bs * S.frontCentreZ;
+      const oz = bc * S.frontCentreZ;
+      setBox(box, nx + ox, nz + oz, nh, S.width / 2, S.frontLength / 2);
       const hit = collider.resolveBuildings(box, state.y + S.groundClearance, state.y + S.height);
       if (hit.count > 0) {
         impact = Math.max(impact, Math.abs(vm));
@@ -957,6 +1308,51 @@ export function createBusPhysics(spec, env = {}) {
         nz = box.cz - oz;
       }
     }
+    let trailerBlocked = false;
+    if (S.articulated) {
+      followTrailer(nx, nz, nh, trail);
+      if (collider) {
+        const ts = Math.sin(trail.heading);
+        const tc = Math.cos(trail.heading);
+        const tcx = trail.hx - ts * S.trailerCentre;
+        const tcz = trail.hz + tc * S.trailerCentre;
+        setBox(tbox, tcx, tcz, trail.heading, S.width / 2, S.trailerLength / 2);
+        let px = 0;
+        let pz = 0;
+        let tk = '';
+        const hb = collider.resolveBuildings(tbox, state.trailerY + S.groundClearance, state.trailerY + S.height);
+        if (hb.count > 0) {
+          px += hb.nx;
+          pz += hb.nz;
+          tk = 'building';
+        }
+        const ho = collider.resolveObstacles(tbox);
+        if (ho.count > 0) {
+          px += ho.nx;
+          pz += ho.nz;
+          tk = tk || 'vehicle';
+        }
+        if (tk) {
+          const ps = Math.sin(state.trailerHeading);
+          const pc = Math.cos(state.trailerHeading);
+          const back = S.trailerArm - S.trailerCentre;
+          const mx = tcx - (state.trailerX + ps * back);
+          const mz = tcz - (state.trailerZ - pc * back);
+          const ml = Math.sqrt(mx * mx + mz * mz);
+          const pl = Math.sqrt(px * px + pz * pz);
+          const into = ml > 1e-5 && pl > 1e-6 ? (mx * px + mz * pz) / (ml * pl) : 0;
+          if (into < -0.2) {
+            trailerBlocked = true;
+            nx = state.x;
+            nz = state.z;
+            nh = state.heading;
+            followTrailer(nx, nz, nh, trail);
+            impact = Math.max(impact, Math.abs(vm));
+            kind = kind || tk;
+          }
+        }
+      }
+    }
     state.x = nx;
     state.z = nz;
     if (nh > Math.PI) {
@@ -965,12 +1361,26 @@ export function createBusPhysics(spec, env = {}) {
       nh += Math.PI * 2;
     }
     state.heading = nh;
+    if (S.articulated) {
+      const prevTh = state.trailerHeading;
+      state.trailerX = trail.x;
+      state.trailerZ = trail.z;
+      state.trailerHeading = trail.heading;
+      state.articulation = trail.phi;
+      const dth = Math.atan2(Math.sin(trail.heading - prevTh), Math.cos(trail.heading - prevTh));
+      state.trailerYawRate += (dth / h - state.trailerYawRate) * expBlend(h, 0.08);
+      const guard = Math.abs(trail.phi) > S.antiJackknife && vm < 0;
+      state.jackknifeGuard = guard || trail.limited;
+      if (guard && v1 < 0) {
+        v1 *= clamp((S.articulationLimit - Math.abs(trail.phi)) / (S.articulationLimit - S.antiJackknife), 0, 1);
+      }
+    }
 
     if (kind) {
       const pushLen = Math.sqrt(pushX * pushX + pushZ * pushZ);
       const motion = Math.sign(vm) || 1;
       const into = pushLen > 1e-6 ? (Math.sin(dirAngle) * pushX - Math.cos(dirAngle) * pushZ) * motion / pushLen : -1;
-      v1 = into < -0.5 ? 0 : v1 * Math.min(0.85, Math.max(0, 0.85 + into * 0.7));
+      v1 = into < -0.5 || trailerBlocked ? 0 : v1 * Math.min(0.85, Math.max(0, 0.85 + into * 0.7));
       state.yawRate = 0;
       if (state.lockup) {
         state.lockup = false;
@@ -1005,6 +1415,9 @@ export function createBusPhysics(spec, env = {}) {
     }
     state.groundPitch += (ground.pitch - state.groundPitch) * gk;
     state.groundRoll += (ground.roll - state.groundRoll) * gk;
+    if (S.articulated) {
+      trailerGround(false, h);
+    }
 
     sim.accelRaw = (v1 - v0) / h;
     const prevAccel = sim.accelFilt;
@@ -1079,6 +1492,9 @@ export function createBusPhysics(spec, env = {}) {
     },
     setOnRoad(on) {
       sim.onRoad = on;
+    },
+    setWirePower(share) {
+      state.wirePower = clamp(finite(share, 1), 0, 1);
     }
   };
 }
@@ -1099,8 +1515,21 @@ function blankControls() {
   return { throttle: 0, brake: 0, steer: 0, handbrake: false, gearRequest: null, doorToggle: false, horn: false, indicator: 0, hazard: false };
 }
 
-export async function createPlayerVehicle(world, kind = 'bus') {
-  const vehicleKind = VEHICLE_SPECS[kind] ? kind : 'bus';
+export function resolveLook(vehicleId, options = {}) {
+  const fleet = getSpec(vehicleId);
+  const livery = options.livery && typeof options.livery === 'object' ? options.livery : pickLivery(fleet, options.livery);
+  const interior = options.interior && typeof options.interior === 'object' ? options.interior : pickInterior(fleet, options.interior);
+  return {
+    livery: livery && livery.colors ? livery.colors : livery,
+    liveryId: livery && livery.id ? livery.id : null,
+    interior: interior && interior.colors ? interior.colors : interior,
+    interiorId: interior && interior.id ? interior.id : null,
+    decorations: pickDecorations(fleet, options.decorations)
+  };
+}
+
+export async function createPlayerVehicle(world, kind = 'bus', options = {}) {
+  const vehicleKind = VEHICLE_SPECS[kind] ? kind : vehicleKindOf(kind);
   const spec = specFromManifest(vehicleKind, world && world.assetsManifest);
   const physics = createBusPhysics(spec, { heightAt: surfaceSampler(world), surface: world && world.surface ? world.surface : null });
   const state = physics.state;
@@ -1111,7 +1540,8 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     console.warn('Bus collider unavailable', error);
   }
   physics.setCollider(collider);
-  const model = await createBusModel(world, vehicleKind, spec);
+  const look = resolveLook(spec.vehicleId, options);
+  const model = await createBusModel(world, vehicleKind, spec, { livery: look.livery, interior: look.interior, decorations: look.decorations, standing: spec.standing });
   const object3d = model.object3d;
   const wheelNodes = [];
   const wheelBaseY = new Float64Array(4);
@@ -1145,17 +1575,46 @@ export async function createPlayerVehicle(world, kind = 'bus') {
 
   const publicSpec = {
     kind: vehicleKind,
+    vehicleId: spec.vehicleId,
+    engine: spec.engine,
+    electric: !!spec.electric,
+    needsWires: !!spec.needsWires,
+    articulated: !!spec.articulated,
     length: spec.length,
     width: spec.width,
     height: spec.height,
     wheelbase: spec.wheelbase,
     wheelRadius: spec.wheelRadius,
+    turnRadius: spec.turnRadius,
+    steerLock: spec.steerLock,
     capacity: spec.capacity,
     seats: spec.seats,
+    standing: spec.standing,
     massEmpty: spec.massEmpty,
     doorLocal: spec.doorLocal.map((d) => ({ x: d.x, z: d.z })),
-    bodyCentreZ: spec.bodyCentreZ
+    bodyCentreZ: spec.bodyCentreZ,
+    bodyFrontZ: spec.bodyFrontZ,
+    bodyRearZ: spec.bodyRearZ,
+    bodyTopY: Number.isFinite(spec.bodyTopY) ? spec.bodyTopY : 2.92,
+    frontLength: spec.frontLength,
+    frontCentreZ: spec.frontCentreZ,
+    hitchZ: spec.articulated ? spec.hitchZ : 0,
+    trailerArm: spec.articulated ? spec.trailerArm : 0,
+    trailerLength: spec.articulated ? spec.trailerLength : 0,
+    articulationLimit: spec.articulated ? spec.articulationLimit : 0,
+    liveryId: look.liveryId,
+    interiorId: look.interiorId,
+    decorations: look.decorations.slice()
   };
+  state.wipers = false;
+  state.dewired = false;
+  state.poleYawL = 0;
+  state.poleYawR = 0;
+  state.polePitchL = 0;
+  state.polePitchR = 0;
+  state.poleRaise = spec.electric ? 1 : 0;
+  state.wireCover = spec.electric ? 1 : 0;
+  const poles = spec.electric && model.hasPoles ? createPoleRig(object3d) : null;
 
   function snapshot() {
     prev.x = state.x;
@@ -1195,6 +1654,9 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     state.cabinTemp = outside + heatExcess(hours) + (state.ac ? -8 : 0);
     if (state.ac) {
       state.cabinTemp = Math.max(CLIMATE_SET + 1, state.cabinTemp);
+    }
+    if (outside < 18) {
+      state.cabinTemp = Math.max(state.cabinTemp, CLIMATE_SET - 1);
     }
     state.feelsTemp = state.cabinTemp;
   }
@@ -1350,6 +1812,10 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     if (controls.windowToggle) {
       state.windowsOpen = !state.windowsOpen;
     }
+    if (controls.wiperToggle) {
+      state.wipers = !state.wipers;
+      model.setWipers(state.wipers);
+    }
   }
 
   function applySuspension() {
@@ -1358,6 +1824,10 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       pivot.position.y += state.heave + state.shakeY;
       pivot.rotation.x += state.shakePitch;
       pivot.rotation.z += state.shakeRoll;
+    }
+    if (model.trailer && model.trailer.pivot) {
+      model.trailer.pivot.position.y += state.heave * 0.6 + state.shakeY;
+      model.trailer.pivot.rotation.z += state.shakeRoll;
     }
     for (let i = 0; i < 4; i++) {
       const node = wheelNodes[i];
@@ -1378,7 +1848,16 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       traffic = world.traffic;
     }
     if (collider) {
-      collider.gatherObstacles(traffic, state.x, state.z, OBSTACLE_RADIUS);
+      if (spec.articulated) {
+        const s = Math.sin(state.heading);
+        const c = Math.cos(state.heading);
+        collider.gatherObstacles(traffic, state.x - s * spec.hitchZ, state.z + c * spec.hitchZ, OBSTACLE_RADIUS + spec.trailerLength);
+      } else {
+        collider.gatherObstacles(traffic, state.x, state.z, OBSTACLE_RADIUS);
+      }
+    }
+    if (poles) {
+      updatePoles(frame);
     }
     accumulator += frame;
     let steps = 0;
@@ -1396,6 +1875,9 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       accumulator = 0;
     }
     updateTimers(frame);
+    if (spec.articulated) {
+      markTrailer();
+    }
     roadTimer -= frame;
     if (roadTimer <= 0) {
       roadTimer = ON_ROAD_PERIOD;
@@ -1406,6 +1888,126 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     updateClimate(frame);
     model.update(frame, state, doorMask);
     applySuspension();
+  }
+
+  function markTrailer() {
+    const t = traffic || (world && world.traffic) || null;
+    if (!t || typeof t.addObstacle !== 'function') {
+      return;
+    }
+    const s = Math.sin(state.trailerHeading);
+    const c = Math.cos(state.trailerHeading);
+    const hs = Math.sin(state.heading);
+    const hc = Math.cos(state.heading);
+    const hx = state.x - hs * spec.hitchZ;
+    const hz = state.z + hc * spec.hitchZ;
+    const r = spec.width * 0.5 + 0.35;
+    const n = Math.max(2, Math.ceil(spec.trailerLength / (r * 1.6)));
+    for (let i = 0; i < n; i++) {
+      const d = (i + 0.5) * spec.trailerLength / n;
+      t.addObstacle(hx - s * d, hz + c * d, r);
+    }
+  }
+
+  function createPoleRig(root) {
+    const nodes = [root.getObjectByName('pole_L'), root.getObjectByName('pole_R')];
+    const pivots = nodes.map((n, i) => (n ? { x: n.position.x, y: n.position.y, z: n.position.z } : { x: i ? 0.3 : -0.3, y: 3.25, z: 0.35 }));
+    return {
+      pivots,
+      yaw: new Float64Array(2),
+      pitch: new Float64Array(2),
+      targetYaw: new Float64Array(2),
+      targetPitch: new Float64Array(2),
+      lost: 0,
+      raise: 1,
+      pair: { found: false, x: 0, z: 0, y: 0, dx: 0, dz: -1, side: 0.3 }
+    };
+  }
+
+  function poleTargets(wires) {
+    const s = Math.sin(state.heading);
+    const c = Math.cos(state.heading);
+    const reachBack = POLE_LENGTH * 0.9;
+    const qx = state.x - s * (poles.pivots[0].z + reachBack);
+    const qz = state.z + c * (poles.pivots[0].z + reachBack);
+    const pair = wires && typeof wires.pairAt === 'function' ? wires.pairAt(qx, qz, state.heading, poles.pair) : null;
+    if (!pair || !pair.found) {
+      return false;
+    }
+    let ok = true;
+    for (let i = 0; i < 2; i++) {
+      const pv = poles.pivots[i];
+      const px = state.x + c * pv.x - s * pv.z;
+      const pz = state.z + s * pv.x + c * pv.z;
+      const py = state.y + pv.y;
+      const side = (i === 0 ? -1 : 1) * pair.side;
+      const wx = pair.x - pair.dz * side;
+      const wz = pair.z + pair.dx * side;
+      const dy = pair.y - py;
+      const qxw = wx - px;
+      const qzw = wz - pz;
+      const qd = qxw * pair.dx + qzw * pair.dz;
+      const disc = qd * qd - (qxw * qxw + qzw * qzw) - dy * dy + POLE_LENGTH * POLE_LENGTH;
+      if (!(disc > 0) || Math.abs(dy) >= POLE_LENGTH) {
+        ok = false;
+        break;
+      }
+      const t = -qd - Math.sqrt(disc);
+      const hx = qxw + pair.dx * t;
+      const hz = qzw + pair.dz * t;
+      const lx = c * hx + s * hz;
+      const lz = -s * hx + c * hz;
+      const yaw = Math.atan2(lx, lz);
+      if (lz < 0.5 || Math.abs(yaw) > POLE_YAW_LIMIT) {
+        ok = false;
+        break;
+      }
+      poles.targetYaw[i] = yaw;
+      poles.targetPitch[i] = Math.asin(dy / POLE_LENGTH) - POLE_REST;
+    }
+    return ok;
+  }
+
+  function updatePoles(dt) {
+    const wires = world ? world.wires : null;
+    const ok = poleTargets(wires);
+    if (ok) {
+      poles.lost = 0;
+    } else {
+      poles.lost += dt;
+    }
+    if (!state.dewired && poles.lost > DEWIRE_TIME) {
+      state.dewired = true;
+      poles.raise = 0;
+      if (typeof api.onDewire === 'function') {
+        api.onDewire(state);
+      }
+    }
+    if (state.dewired && ok && state.speed < 0.6) {
+      state.dewired = false;
+      poles.raise = 0;
+      if (typeof api.onRewire === 'function') {
+        api.onRewire(state);
+      }
+    }
+    if (!state.dewired && ok) {
+      poles.raise = Math.min(1, poles.raise + dt / POLE_RAISE_TIME);
+    }
+    const k = expBlend(dt, 0.05);
+    for (let i = 0; i < 2; i++) {
+      const ty = state.dewired ? 0 : poles.targetYaw[i] * poles.raise;
+      const tp = state.dewired ? 0 : poles.targetPitch[i] * poles.raise;
+      poles.yaw[i] += (ty - poles.yaw[i]) * (state.dewired ? expBlend(dt, 0.6) : k);
+      poles.pitch[i] += (tp - poles.pitch[i]) * (state.dewired ? expBlend(dt, 0.6) : k);
+    }
+    state.poleYawL = poles.yaw[0];
+    state.poleYawR = poles.yaw[1];
+    state.polePitchL = poles.pitch[0];
+    state.polePitchR = poles.pitch[1];
+    state.poleRaise = poles.raise;
+    const power = state.dewired || poles.raise < 0.999 ? spec.offWireShare : 1;
+    state.wireCover = state.dewired ? 0 : poles.raise;
+    physics.setWirePower(power);
   }
 
   function doorWorldPositions(out) {
@@ -1419,6 +2021,16 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       }
       const lx = doors[i].x;
       const lz = doors[i].z;
+      if (spec.articulated && lz > spec.hitchZ) {
+        const ts = Math.sin(state.trailerHeading);
+        const tc = Math.cos(state.trailerHeading);
+        const hx = state.x - s * spec.hitchZ;
+        const hz = state.z + c * spec.hitchZ;
+        const tz = lz - spec.hitchZ;
+        target[i].x = hx + tc * lx - ts * tz;
+        target[i].z = hz + ts * lx + tc * tz;
+        continue;
+      }
       target[i].x = state.x + c * lx - s * lz;
       target[i].z = state.z + s * lx + c * lz;
     }
@@ -1479,6 +2091,27 @@ export async function createPlayerVehicle(world, kind = 'bus') {
     setStopRequest(on) {
       state.stopRequest = !!on;
     },
+    setWipers(on) {
+      state.wipers = !!on;
+      model.setWipers(state.wipers);
+      return state.wipers;
+    },
+    setLook(look) {
+      const want = look || {};
+      const next = resolveLook(spec.vehicleId, {
+        livery: want.livery !== undefined ? want.livery : publicSpec.liveryId,
+        interior: want.interior !== undefined ? want.interior : publicSpec.interiorId,
+        decorations: want.decorations !== undefined ? want.decorations : publicSpec.decorations
+      });
+      model.setLivery(next.livery);
+      model.setInterior(next.interior);
+      model.setDecorations(next.decorations);
+      publicSpec.liveryId = next.liveryId;
+      publicSpec.interiorId = next.interiorId;
+      publicSpec.decorations = next.decorations.slice();
+    },
+    onDewire: null,
+    onRewire: null,
     setGear(gear) {
       return physics.requestGear(gear);
     },
@@ -1505,11 +2138,24 @@ export async function createPlayerVehicle(world, kind = 'bus') {
       o.y = state.y;
       o.z = state.z;
       o.heading = state.heading;
-      o.cx = state.x - Math.sin(state.heading) * (spec.bodyCentreZ || 0);
-      o.cz = state.z + Math.cos(state.heading) * (spec.bodyCentreZ || 0);
+      o.cx = state.x - Math.sin(state.heading) * (spec.frontCentreZ || 0);
+      o.cz = state.z + Math.cos(state.heading) * (spec.frontCentreZ || 0);
       o.speed = state.speed;
-      o.length = spec.length;
+      o.length = spec.frontLength;
       o.width = spec.width;
+      if (spec.articulated) {
+        const t = o.trailer || (o.trailer = { cx: 0, cz: 0, heading: 0, length: 0, width: 0, articulation: 0 });
+        const hx = state.x - Math.sin(state.heading) * spec.hitchZ;
+        const hz = state.z + Math.cos(state.heading) * spec.hitchZ;
+        t.cx = hx - Math.sin(state.trailerHeading) * spec.trailerCentre;
+        t.cz = hz + Math.cos(state.trailerHeading) * spec.trailerCentre;
+        t.heading = state.trailerHeading;
+        t.length = spec.trailerLength;
+        t.width = spec.width;
+        t.articulation = state.articulation;
+      } else if (o.trailer) {
+        o.trailer = null;
+      }
       o.doorsOpen = state.doorsOpen;
       o.indicator = state.hazard ? 0 : state.indicator;
       return o;

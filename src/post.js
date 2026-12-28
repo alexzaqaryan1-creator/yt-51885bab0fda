@@ -68,7 +68,14 @@ const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uSaturation: { value: 1.04 }
+    uSaturation: { value: 1.04 },
+    tDepth: { value: null },
+    uSunUv: { value: new Vector2(0.5, 2) },
+    uSunAmt: { value: 0 },
+    uAspect: { value: 1 },
+    uHaze: { value: 0 },
+    uHorizon: { value: 0.5 },
+    uNearFar: { value: new Vector2(0.5, 200000) }
   },
   vertexShader: VERTEX,
   fragmentShader: `
@@ -76,14 +83,56 @@ precision highp float;
 uniform sampler2D tDiffuse;
 uniform float uTime;
 uniform float uSaturation;
+uniform sampler2D tDepth;
+uniform vec2 uSunUv;
+uniform float uSunAmt;
+uniform float uAspect;
+uniform float uHaze;
+uniform float uHorizon;
+uniform vec2 uNearFar;
 varying vec2 vUv;
 float hash12(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
+float sunOpen(vec2 uv) {
+  return step(0.99999, texture2D(tDepth, clamp(uv, vec2(0.0), vec2(1.0))).r);
+}
+float ghost(vec2 p, vec2 at, float r) {
+  vec2 d = (p - at) * vec2(uAspect, 1.0);
+  return smoothstep(r, r * 0.55, length(d));
+}
 void main() {
-  vec4 texel = texture2D(tDiffuse, vUv);
+  vec2 uv = vUv;
+  if (uHaze > 0.001) {
+    float dz = texture2D(tDepth, vUv).r;
+    float z = uNearFar.x * uNearFar.y / max(uNearFar.y - dz * (uNearFar.y - uNearFar.x), 1e-3);
+    float band = exp(-abs(vUv.y - uHorizon) * 26.0);
+    float m = uHaze * band * smoothstep(60.0, 240.0, z);
+    float w = sin(vUv.y * 880.0 - uTime * 6.5 + sin(vUv.x * 57.0 + uTime * 1.3) * 2.4);
+    float w2 = sin(vUv.y * 530.0 + vUv.x * 31.0 - uTime * 4.1);
+    uv += vec2(w * 0.0009, w2 * 0.00045) * m;
+  }
+  vec4 texel = texture2D(tDiffuse, uv);
   vec3 gain = vec3(1.025, 1.0, 0.975);
   vec3 c = texel.rgb * gain;
+  if (uSunAmt > 0.001) {
+    vec2 o = vec2(0.006 / uAspect, 0.006);
+    float vis = (sunOpen(uSunUv) * 2.0 + sunOpen(uSunUv + vec2(o.x, 0.0)) + sunOpen(uSunUv - vec2(o.x, 0.0)) + sunOpen(uSunUv + vec2(0.0, o.y)) + sunOpen(uSunUv - vec2(0.0, o.y))) / 6.0;
+    float inView = smoothstep(-0.15, 0.05, uSunUv.x) * smoothstep(1.15, 0.95, uSunUv.x) * smoothstep(-0.15, 0.05, uSunUv.y) * smoothstep(1.15, 0.95, uSunUv.y);
+    float k = uSunAmt * vis * inView;
+    if (k > 0.001) {
+      vec2 ds = (vUv - uSunUv) * vec2(uAspect, 1.0);
+      float r = length(ds);
+      vec3 warm = vec3(1.0, 0.86, 0.66);
+      c += warm * k * (0.22 * exp(-r * 11.0) + 0.06 * exp(-r * 3.2));
+      vec2 axis = vec2(0.5) - uSunUv;
+      c += vec3(1.0, 0.72, 0.38) * k * 0.035 * ghost(vUv, uSunUv + axis * 0.7, 0.045);
+      c += vec3(0.42, 0.85, 0.75) * k * 0.028 * ghost(vUv, uSunUv + axis * 1.25, 0.07);
+      c += vec3(0.62, 0.55, 1.0) * k * 0.022 * ghost(vUv, uSunUv + axis * 1.6, 0.03);
+      c += vec3(1.0, 0.8, 0.55) * k * 0.018 * ghost(vUv, uSunUv + axis * 2.0, 0.11);
+      c += warm * k * 0.035 * smoothstep(0.9, 0.0, length((uSunUv - vec2(0.5)) * vec2(uAspect, 1.0)));
+    }
+  }
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(luma), c, uSaturation);
   vec2 d = vUv - 0.5;
@@ -181,6 +230,7 @@ export class PostPipeline {
     this.motionPass = new MotionBlurPass(this.sceneTarget.texture, this.sceneTarget.depthTexture);
     this.bloomPass = new UnrealBloomPass(new Vector2(1, 1), BLOOM_DAY.strength, BLOOM_DAY.radius, BLOOM_DAY.threshold);
     this.gradePass = new ShaderPass(GRADE_SHADER);
+    this.gradePass.uniforms.tDepth.value = this.sceneTarget.depthTexture;
     this.outputPass = new OutputPass();
     for (const pass of [this.scenePass, this.resolvePass, this.motionPass, this.bloomPass, this.gradePass, this.outputPass]) {
       this.composer.addPass(pass);
@@ -223,6 +273,7 @@ export class PostPipeline {
     this.sceneTarget.setSize(w, h);
     this.motionPass.setSize(w, h);
     this.bloomPass.setSize(w, h);
+    this.gradePass.uniforms.uAspect.value = w / h;
   }
 
   render(frame, deltaTime) {

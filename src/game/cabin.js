@@ -63,13 +63,20 @@ export function createCabinPassengers(world, bus, humans) {
   const model = bus && bus.model ? bus.model : null;
   const layout = model && model.interior ? model.interior : fallbackLayout();
   const inner = model ? model.inner || model.bodyPivot || model.object3d : bus.object3d;
+  const bodies = model && Array.isArray(model.bodies) && model.bodies.length ? model.bodies : [{ inner, z0: 0 }];
+  const split = bodies.length > 1 && Number.isFinite(layout.split) ? layout.split : Infinity;
   const floorAt = typeof layout.floorY === 'function' ? layout.floorY : busFloorY;
+  const aisleCentre = Number.isFinite(layout.aisleX) ? layout.aisleX : 0;
+  const entryX = Number.isFinite(layout.entryX) ? layout.entryX : 0.3;
   const seats = layout.seats;
   const standing = layout.standing;
   const seatCount = seats.length;
   const places = seatCount + standing.length;
   const rng = typeof world.rng === 'function' ? world.rng(0xcab1) : Math.random;
-  const instances = createHumanInstances(humans, { capacity: 48, castShadow: false, atmosphere: world.atmosphere, name: 'cabin' });
+  const busLength = bus.spec && bus.spec.length > 0 ? bus.spec.length : 12;
+  const busCentreZ = bus.spec && Number.isFinite(bus.spec.bodyCentreZ) ? bus.spec.bodyCentreZ : 0;
+  const radius = Math.max(BUS_RADIUS, busLength * 0.5 + 1.5);
+  const instances = createHumanInstances(humans, { capacity: Math.max(16, places), castShadow: false, atmosphere: world.atmosphere, name: 'cabin' });
   const object3d = instances.group;
   object3d.name = 'cabin-passengers';
   if (world.scene) {
@@ -111,13 +118,14 @@ export function createCabinPassengers(world, bus, humans) {
   let lastVisible = 0;
 
   const innerWorld = new THREE.Matrix4();
+  const bodyWorld = bodies.map(() => new THREE.Matrix4());
   const local = new THREE.Matrix4();
   const tmp = new THREE.Matrix4();
   const swayRot = new THREE.Matrix4();
   const euler = new THREE.Euler();
   const v3 = new THREE.Vector3();
   const centre = new THREE.Vector3();
-  const sphere = new THREE.Sphere(new THREE.Vector3(), BUS_RADIUS);
+  const sphere = new THREE.Sphere(new THREE.Vector3(), radius);
   const frustum = new THREE.Frustum();
   const projScreen = new THREE.Matrix4();
   const springs = { pitch: 0, roll: 0, bob: 0, vPitch: 0, vRoll: 0, vBob: 0 };
@@ -195,7 +203,15 @@ export function createCabinPassengers(world, bus, humans) {
 
   function aisleX(i) {
     const p = placeOf(i);
-    return p.x < -0.05 ? -0.08 : 0.08;
+    return sideOfAisle(p.x);
+  }
+
+  function sideOfAisle(x) {
+    return aisleCentre + (x < aisleCentre - 0.05 ? -0.08 : 0.08);
+  }
+
+  function bodyOf(z) {
+    return z > split ? 1 : 0;
   }
 
   function doorIndexFor(lf) {
@@ -214,8 +230,9 @@ export function createCabinPassengers(world, bus, humans) {
   function nearestDoor(x, z) {
     let best = 0;
     let bestD = Infinity;
+    const b = bodyOf(z);
     for (let d = 0; d < layout.doors.length; d++) {
-      const dz = Math.abs(layout.doors[d].z - z) + Math.abs(layout.doors[d].x - x) * 0.3;
+      const dz = Math.abs(layout.doors[d].z - z) + Math.abs(layout.doors[d].x - x) * 0.3 + (bodyOf(layout.doors[d].z) === b ? 0 : 50);
       if (dz < bestD) {
         bestD = dz;
         best = d;
@@ -252,10 +269,27 @@ export function createCabinPassengers(world, bus, humans) {
     return n;
   }
 
+  function sameBody(n, doorZ) {
+    if (doorZ === null || split === Infinity) {
+      return n;
+    }
+    const b = bodyOf(doorZ);
+    let m = 0;
+    for (let k = 0; k < n; k++) {
+      if (bodyOf(placeOf(order[k]).z) === b) {
+        order[m++] = order[k];
+      }
+    }
+    return m;
+  }
+
   function pickPlace(doorZ) {
-    let n = freePlaces(true, order);
+    let n = sameBody(freePlaces(true, order), doorZ);
     if (n === 0) {
-      n = freePlaces(false, order);
+      n = sameBody(freePlaces(false, order), doorZ);
+    }
+    if (n === 0) {
+      n = freePlaces(true, order) || freePlaces(false, order);
     }
     if (n === 0) {
       return -1;
@@ -280,7 +314,9 @@ export function createCabinPassengers(world, bus, humans) {
   function addPassenger(walkIn, hint) {
     let door = -1;
     if (walkIn) {
-      door = hint ? doorIndexFor(hint.lf) : rng() < 0.6 ? 0 : 1;
+      const doorCount = layout.doors.length;
+      door = hint ? doorIndexFor(hint.lf) : doorCount < 2 ? 0 : rng() < 0.6 ? 0 : 1 + Math.floor(rng() * (doorCount - 1));
+      door = Math.min(Math.max(0, door), doorCount - 1);
     }
     const doorPoint = door >= 0 ? layout.doors[door] : null;
     const i = pickPlace(doorPoint ? doorPoint.z : null);
@@ -308,7 +344,7 @@ export function createCabinPassengers(world, bus, humans) {
     wpN[i] = 0;
     wpI[i] = 0;
     const ax = aisleX(i);
-    addWaypoint(i, 0.3, doorPoint.z);
+    addWaypoint(i, entryX, doorPoint.z);
     if (isSeat(i)) {
       addWaypoint(i, ax, p.approachZ);
       addWaypoint(i, p.x, p.approachZ);
@@ -339,9 +375,9 @@ export function createCabinPassengers(world, bus, humans) {
     const door = layout.doors[d];
     wpN[i] = 0;
     wpI[i] = 0;
-    const ax = px[i] < -0.05 ? -0.08 : 0.08;
+    const ax = sideOfAisle(px[i]);
     addWaypoint(i, ax, pz[i]);
-    addWaypoint(i, 0.3, door.z);
+    addWaypoint(i, entryX, door.z);
     addWaypoint(i, door.x + 0.1, door.z);
     state[i] = S_EXIT;
     clip[i] = clip[i] === CLIP.stand_up ? NO_CLIP : clip[i];
@@ -531,14 +567,16 @@ export function createCabinPassengers(world, bus, humans) {
     if (!camera) {
       return true;
     }
-    inner.getWorldPosition(centre);
+    const root = bus.object3d || inner;
+    root.updateWorldMatrix(true, false);
+    centre.set(0, 1.5, busCentreZ).applyMatrix4(root.matrixWorld);
     sphere.center.copy(centre);
     const d = camera.position.distanceTo(centre);
     lastVisible = d;
     if (d > DRAW_RANGE) {
       return false;
     }
-    if (d < BUS_RADIUS + 1) {
+    if (d < radius + 1) {
       return true;
     }
     camera.updateMatrixWorld();
@@ -560,7 +598,11 @@ export function createCabinPassengers(world, bus, humans) {
     const sn = Math.sin(head[i]) * s;
     tmp.set(c, 0, -sn, 0, 0, s, 0, -pivot, sn, 0, c, 0, 0, 0, 0, 1);
     local.multiply(tmp);
-    tmp.multiplyMatrices(innerWorld, local);
+    const b = bodyOf(pz[i]);
+    if (b > 0) {
+      local.elements[14] -= bodies[b].z0;
+    }
+    tmp.multiplyMatrices(b > 0 ? bodyWorld[b] : innerWorld, local);
     instances.matrix.set(tmp.elements);
     const a = instances.anim;
     a[0] = clip[i];
@@ -590,6 +632,10 @@ export function createCabinPassengers(world, bus, humans) {
     if (visible()) {
       inner.updateWorldMatrix(true, false);
       innerWorld.copy(inner.matrixWorld);
+      for (let b = 1; b < bodies.length; b++) {
+        bodies[b].inner.updateWorldMatrix(true, false);
+        bodyWorld[b].copy(bodies[b].inner.matrixWorld);
+      }
       const near = lastVisible < NEAR_RANGE;
       for (let i = 0; i < places; i++) {
         if (state[i] !== S_EMPTY) {
@@ -606,8 +652,10 @@ export function createCabinPassengers(world, bus, humans) {
   }
 
   function localToWorld(x, y, z, out) {
-    inner.updateWorldMatrix(true, false);
-    v3.set(x, y, z).applyMatrix4(inner.matrixWorld);
+    const b = bodyOf(z);
+    const body = b > 0 ? bodies[b].inner : inner;
+    body.updateWorldMatrix(true, false);
+    v3.set(x, y, b > 0 ? z - bodies[b].z0 : z).applyMatrix4(body.matrixWorld);
     out.x = v3.x;
     out.y = v3.y;
     out.z = v3.z;

@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import { createHumanInstances, liveBoneSource } from './vat.js';
 import { CLIP, SEAT_DROP, createPose, sampleClip, copyFrame, forwardKinematics, writeSkin, collapseBone, solveTwoBone, aimHand, copyBones, setWorldRotation, rotateBoneWorld, bonePosition, restFingers, curlFingers } from './humans.js';
 
-const SEAT = { x: -0.72, top: 1.15, z: -4.36 };
+const DEFAULT_SEAT = { x: -0.72, top: 1.15, z: -4.36, floor: 0.62 };
 const CUSHION_SINK = 0.035;
-const FLOOR = 0.62;
 const NEUTRAL = 1.38;
 const REGRIP_LIMIT = 0.75;
 const REGRIP_BACK = 0.45;
@@ -32,6 +31,8 @@ function wrap(a) {
 export function createDriver(world, bus, humans) {
   const model = bus && bus.model ? bus.model : null;
   const inner = model ? model.inner || model.bodyPivot || model.object3d : bus.object3d;
+  const SEAT = model && model.driverSeat ? model.driverSeat : DEFAULT_SEAT;
+  const FLOOR = Number.isFinite(SEAT.floor) ? SEAT.floor : DEFAULT_SEAT.floor;
   const entry = humans.byId.get('m08') || humans.avatars.find((a) => a.tags.includes('driver')) || humans.avatars[0];
   const gd = humans.genders[entry.gender];
   const n = gd.n;

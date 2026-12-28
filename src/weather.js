@@ -528,6 +528,20 @@ export function createWeather(world, options = {}) {
     return get();
   }
 
+  const snap = { kind: 'clear', rain: 0, snow: 0, overcast: 0, fogDensity: 0, wet: 0, puddle: 0, snowCover: 0 };
+
+  function snapshot() {
+    snap.kind = state.kind;
+    snap.rain = current.rain;
+    snap.snow = current.snow;
+    snap.overcast = current.overcast;
+    snap.fogDensity = Math.exp(current.logFog);
+    snap.wet = accum.wet;
+    snap.puddle = accum.puddle;
+    snap.snowCover = accum.snow;
+    return snap;
+  }
+
   function get() {
     return {
       kind: state.kind,
@@ -915,6 +929,7 @@ ${NOISE_GLSL}`)
   return {
     set,
     get,
+    snapshot,
     setAuto,
     temperature,
     update,

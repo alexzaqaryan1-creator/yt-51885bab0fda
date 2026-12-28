@@ -38,6 +38,7 @@ const BUS_WATCH_RANGE = 90;
 const ASK_RANGE = 30;
 const HANDOFF_MAX = 32;
 const EXIT_WAIT = 9;
+const EXIT_TIMEOUT = 6;
 
 function routeList(routes) {
   if (Array.isArray(routes)) {
@@ -1221,7 +1222,7 @@ export function createCrowd(world, net) {
         const ex = door.x + door.ox * reach - door.oz * lateral;
         const ez = door.z + door.oz * reach + door.ox * lateral;
         sim.scriptGo(id, ex, ez, 1.2, NaN);
-        job.people.push({ id, state: 'exit', door: d, hintX: door.x + door.ox * 5, hintZ: door.z + door.oz * 5 });
+        job.people.push({ id, state: 'exit', door: d, hintX: door.x + door.ox * 5, hintZ: door.z + door.oz * 5, t: sim.clock });
         job.remaining--;
         job.next[d] = sim.clock + (handoff.cabin ? 0.6 : ALIGHT_GAP + rng() * 0.5);
         job.cursor = (job.cursor + n + 1) % job.order.length;
@@ -1237,7 +1238,7 @@ export function createCrowd(world, net) {
         entry.state = 'gone';
         continue;
       }
-      if (sim.isArrived(entry.id)) {
+      if (sim.isArrived(entry.id) || sim.clock - entry.t > EXIT_TIMEOUT) {
         sim.release(entry.id, entry.hintX, entry.hintZ);
         entry.state = 'gone';
         job.alighted++;

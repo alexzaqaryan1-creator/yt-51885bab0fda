@@ -17,3 +17,8 @@
 
 - `assets/car_traffic.glb` v2: see-through tinted glass, cabin interiors (seats, dashboard, steering wheel, pillars), rebaked vertex AO: original work for this project. Seated drivers and bus/marshrutka passengers: Microsoft Rocketbox avatar `Male_Adult_07` by Microsoft Corporation, https://github.com/microsoft/Microsoft-Rocketbox. License: MIT (Copyright (c) 2020 Microsoft Corporation; full text in `assets/people/LICENSE-Rocketbox.txt`). Posed in Blender, decimated and re-mapped into the vehicle atlas.
 - `assets/car_courier.glb` (delivery scooter and motorcycle with courier riders): vehicles, helmet, delivery box and textures are original work for this project. Riders: Microsoft Rocketbox avatar `Male_Adult_17` by Microsoft Corporation, https://github.com/microsoft/Microsoft-Rocketbox. License: MIT (Copyright (c) 2020 Microsoft Corporation; full text in `assets/people/LICENSE-Rocketbox.txt`). Posed, jacket re-coloured with generic courier colours (no logos) and helmet added.
+
+## Fleet (fleet track)
+
+- `assets/fleet/minibus.glb`, `assets/fleet/midibus.glb`, `assets/fleet/artic18.glb` and their `_lod1` versions: original work for this project, rebuilt in Blender from the project's own `assets/minibus.glb` and `assets/bus.glb` (new bodies, cab, interiors, doors, turntable and bellows, named nodes, LODs). No third-party models or textures. Fictional brands only.
+- Overhead trolleybus wires and poles, depot garage (procedural tuff walls, floor, sign), liveries, interiors, decorations and all vehicle sounds (synthesised with Web Audio): code made for this project. No third-party content.

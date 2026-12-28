@@ -11,6 +11,7 @@ const KIOSK_AREA = 60;
 const MIN_HEIGHT = 3;
 const DEFAULT_HEIGHT = 9.6;
 const ROOF_CLEARANCE = 0.25;
+const GRID_CACHE = new WeakMap();
 const UNDER_CLEARANCE = 0.3;
 
 class SegmentGrid {
@@ -221,8 +222,10 @@ function addRing(grid, roads, ring, lo, hi, range, stats) {
     for (let k = 0; k <= pieces; k++) {
       let keep = false;
       if (k < pieces) {
-        const t = (k + 0.5) / pieces;
-        keep = !roads || !inCorridor(roads, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, range);
+        const t0 = k / pieces;
+        const tm = (k + 0.5) / pieces;
+        const t1 = (k + 1) / pieces;
+        keep = !roads || (!inCorridor(roads, a[0] + (b[0] - a[0]) * tm, a[1] + (b[1] - a[1]) * tm, range) && !inCorridor(roads, a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0, range) && !inCorridor(roads, a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1, range));
         if (!keep) {
           stats.clipped++;
         }
@@ -314,7 +317,16 @@ function groundSampler(world) {
 export function createCollider(world, options = {}) {
   const cell = options.cell || CELL;
   const city = world && world.city ? world.city : { buildings: [], roads: [] };
-  const built = buildBuildingGrid(city, cell, groundSampler(world));
+  let byCell = GRID_CACHE.get(city);
+  if (!byCell) {
+    byCell = new Map();
+    GRID_CACHE.set(city, byCell);
+  }
+  let built = byCell.get(cell);
+  if (!built) {
+    built = buildBuildingGrid(city, cell, groundSampler(world));
+    byCell.set(cell, built);
+  }
   const grid = built.grid;
   const range = [0, 0, 0, 0];
   const axis = { depth: 0, sign: 0 };

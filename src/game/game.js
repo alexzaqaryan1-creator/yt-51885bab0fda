@@ -14,6 +14,9 @@ import { createMenu } from './menu.js';
 import { createMinimap } from './minimap.js';
 import { createAutopilot } from './autopilot.js';
 import { t, getLang, setLang } from './i18n.js';
+import { createCareer } from './career.js';
+import { resolveVehicleId } from './fleetspec.js';
+import { createWires } from '../wires.js';
 
 const CONTROL_FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard'];
 const TAKEOVER_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -43,6 +46,9 @@ export function createGame(app, options = {}) {
   const uiRoot = options.uiRoot || document.body;
   const saved = options.saved && typeof options.saved === 'object' ? options.saved : {};
   const routes = routeArray(world.routes);
+  const career = createCareer({ routes });
+  import('./fleetspec.js').then((m) => career.setFleet(m.FLEET), () => null);
+  let lastStart = null;
   const player = { x: 0, y: 0, z: 0, cx: 0, cz: 0, heading: 0, speed: 0, length: 12, width: 2.55, doorsOpen: false, indicator: 0 };
   const settings = {
     hour: 13,
@@ -67,6 +73,7 @@ export function createGame(app, options = {}) {
   let systemsQuality = null;
   let minimap = null;
   const audio = createAudio({ muted: false });
+  world.audio = audio;
   let audioStarted = false;
   let bus = null;
   let input = null;
@@ -89,9 +96,14 @@ export function createGame(app, options = {}) {
     initial: { routeId: saved.routeId, hour: settings.hour, traffic: settings.traffic, quality: settings.quality },
     onStart: (config) => startFromMenu(config, false),
     onDemo: (config) => startFromMenu(config, true),
-    onExplore: (config) => exploreFromMenu(config)
+    onExplore: (config) => exploreFromMenu(config),
+    career,
+    world,
+    audio,
+    renderer: app.renderer
   });
   hud.setHandlers({ onResume: resume, onQuit: quitToSummary, onPause: pause, onMenu: toMenu });
+  hud.attachCareer(career, { audio, world });
 
   function startAudio() {
     if (audioStarted) {
@@ -243,6 +255,7 @@ export function createGame(app, options = {}) {
   }
 
   function teardownDrive() {
+    career.cancelRun();
     if (session) {
       session.dispose();
       session = null;
@@ -284,7 +297,8 @@ export function createGame(app, options = {}) {
       throw new Error('The game is busy');
     }
     busy = true;
-    const c = normalise(config);
+    const cfg = career.prepare(config, world);
+    const c = normalise(cfg);
     const nextRoute = findRoute(c);
     if (!nextRoute) {
       busy = false;
@@ -305,8 +319,22 @@ export function createGame(app, options = {}) {
     status.show(t('load.preparing'));
     await nextFrame();
     traffic.setDensity(c.traffic);
-    route = nextRoute;
-    bus = await createPlayerVehicle(world, 'bus');
+    const shifted = career.shiftRoute(nextRoute, cfg.shift);
+    route = shifted.route;
+    lastStart = Object.assign({}, cfg, { routeId: nextRoute.id, hour: c.hour });
+    career.applyWeather(world, cfg.weather);
+    if (!world.wires && net) {
+      try {
+        world.wires = createWires(world, net, routes);
+      } catch (error) {
+        console.warn('trolley wires unavailable', error);
+        world.wires = null;
+      }
+    }
+    const vehicleId = resolveVehicleId(cfg.vehicleId, nextRoute);
+    bus = await createPlayerVehicle(world, vehicleId, { livery: cfg.livery, interior: cfg.interior, decorations: cfg.decorations });
+    bus.onDewire = () => fleetToast('toast.dewire', 'warn');
+    bus.onRewire = () => fleetToast('toast.rewire', 'good');
     if (world.atmosphere && Array.isArray(bus.materials)) {
       for (const material of bus.materials) {
         if (material && material.isMaterial && !material.isShaderMaterial && !atmPatched.has(material)) {
@@ -326,12 +354,16 @@ export function createGame(app, options = {}) {
     input = createInput(app.renderer.domElement);
     cams = createCameras(world, bus, { mode: 'chase' });
     bus.onboard = attachOnboard(world, bus, world.humans, createDriver);
-    session = createSession(world, { route, bus, crowd, net, traffic, hud, audio, hour: c.hour, onClose: toMenu, onFinish: openSummary });
+    session = createSession(world, { route, bus, crowd, net, traffic, hud, audio, hour: c.hour, onClose: toMenu, onFinish: openSummary, career, demandScale: career.demandScale(vehicleId) });
     autopilot = createAutopilot({ net, traffic, crowd, bus, session, route, world });
+    career.beginRun({ routeId: nextRoute.id, vehicleId, plan: shifted.plan, weather: cfg.weather, hour: c.hour, world });
     setAutopilot(c.autopilot, true);
     parkBus();
     audio.setMuted(false);
     audio.setView(cams.mode);
+    if (typeof audio.setVehicle === 'function') {
+      audio.setVehicle(bus.spec.engine);
+    }
     mode = 'drive';
     paused = false;
     summaryOpen = false;
@@ -449,7 +481,9 @@ export function createGame(app, options = {}) {
         lastError = String(error);
       }
     }
-    hud.showSummary(data, toMenu);
+    const result = career.finishRun(data);
+    const again = lastStart;
+    hud.showSummary(data, toMenu, { result, onAgain: again ? () => startFromMenu(again, again.autopilot === true) : null, onGarage: () => { toMenu(); if (typeof menu.open === 'function') menu.open('garage'); } });
   }
 
   function setAutopilot(on, silent) {
@@ -493,8 +527,18 @@ export function createGame(app, options = {}) {
     }
     if (event.code === 'KeyK') {
       setAutopilot(!autopilotOn, false);
+    } else if (event.code === 'KeyI' && bus) {
+      bus.setWipers(!bus.state.wipers);
+      fleetToast(bus.state.wipers ? 'toast.wipersOn' : 'toast.wipersOff', 'info');
     } else if (autopilotOn && TAKEOVER_KEYS.has(event.code)) {
       setAutopilot(false, false);
+    }
+  }
+
+  function fleetToast(key, kind) {
+    const text = t(key);
+    if (text !== key) {
+      hud.toast(text, kind);
     }
   }
 
@@ -579,11 +623,15 @@ export function createGame(app, options = {}) {
     net.update(dt);
     traffic.update(dt, player, crowd);
     cams.update(dt);
+    if (world.wires) {
+      world.wires.update(dt, world.camera);
+    }
     if (bus.onboard) {
       bus.onboard.update(dt, cams);
     }
     crowd.update(dt, player, traffic);
     session.update(dt, c);
+    career.updateRun(dt, session.state, autopilotOn);
     audio.update(dt, bus.state);
     hud.update(session, bus.state, route);
     if (minimap) {
@@ -612,6 +660,9 @@ export function createGame(app, options = {}) {
     net.update(dt);
     traffic.update(dt, null, crowd);
     crowd.update(dt, null, traffic);
+    if (world.wires) {
+      world.wires.update(dt, world.camera);
+    }
   }
 
   function frame(dt) {
@@ -780,6 +831,7 @@ export function createGame(app, options = {}) {
       return paused;
     },
     hooks: {
+      career: career.testApi,
       start(config) {
         return start(config || {});
       },
@@ -807,6 +859,9 @@ export function createGame(app, options = {}) {
       },
       people() {
         return { world, bus, cams, crowd, humans: world.humans };
+      },
+      pilot() {
+        return autopilot ? autopilot.state : null;
       },
       simulate(seconds, step, each) {
         if (mode !== 'drive' || !bus || paused || summaryOpen) {

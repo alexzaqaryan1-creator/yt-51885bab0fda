@@ -12,7 +12,6 @@ const DASH_H = 192;
 const DASH_PERIOD = 1 / 15;
 const ROLL_CENTRE = 0.75;
 const HEADLIGHT_CANDELA = 40;
-const LIVERY = { Accent: 0x1fc0a0, Plate: 0xf2b400 };
 const LAMP_LEVEL = { head: 2.6, drl: 0.5, tail: 1.1, brake: 2.4, indicator: 3.2, reverse: 2.2, cabinOn: 1.0, cabinOff: 0.05 };
 const WHEELS = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'];
 const GEAR_LABELS = ['D', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'];
@@ -59,25 +58,6 @@ function canvasTexture(canvas) {
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   return texture;
-}
-
-async function resolveGltf(world, spec) {
-  const assets = world && world.assets ? world.assets : null;
-  const given = assets ? assets[spec.asset] : null;
-  if (given && given.scene) {
-    return given;
-  }
-  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
-    return null;
-  }
-  try {
-    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-    const loader = new GLTFLoader();
-    return await loader.loadAsync(`assets/${spec.file}`);
-  } catch (error) {
-    console.warn(`Bus model ${spec.file} failed to load, using a procedural bus`, error);
-    return null;
-  }
 }
 
 function fallbackBus(spec, owned) {
@@ -550,6 +530,314 @@ const POLES = [
   [1.02, -3.66], [1.02, -1.18], [1.02, 0.18], [0.42, -0.5], [-0.62, -0.62], [1.02, 3.68], [1.02, 5.02], [-0.3, 4.9]
 ];
 const DOOR_POINTS = [[0.95, -4.35], [0.95, -0.5], [0.95, 4.35]];
+const LOD_DISTANCE = 75;
+const LIVERY_SLOTS = { Paint: 'paint', Accent: 'accent' };
+const INTERIOR_SLOTS = { Seat: 'seat', Seat_Fabric: 'seat', Floor: 'floor', InteriorPodium: 'floor', InteriorPole: 'pole' };
+const DEFAULT_LIVERY = { paint: '#eef0f2', accent: '#1fc0a0' };
+const DEFAULT_INTERIOR = { seat: '#2b4f93', floor: '#30343a', pole: '#e2a90f' };
+const WIPER_SWEEP = 1.75;
+const WIPER_HZ = 0.55;
+
+const MODELS = {
+  bus: { file: 'bus.glb', asset: 'bus', lod1: 'bus_lod1.glb', layout: 'bus', cab: 'bus', zShift: 0 },
+  trolleybus: { file: 'trolleybus.glb', asset: 'trolleybus', lod1: 'trolleybus_lod1.glb', layout: 'bus', cab: 'bus', zShift: 0, poles: true },
+  midibus: { file: 'fleet/midibus.glb', asset: 'fleet/midibus', lod1: 'fleet/midibus_lod1.glb', layout: 'midibus', cab: 'bus', zShift: 0.675 },
+  artic18: { file: 'fleet/artic18.glb', asset: 'fleet/artic18', lod1: 'fleet/artic18_lod1.glb', layout: 'artic18', cab: 'bus', zShift: 0, articulated: { hitchZ: 4.17, frontEnd: 3.72, trailerFront: 4.62, axleZ: 9.27, rearZ: 12.67, halfWidth: 1.045 } },
+  minibus: { file: 'fleet/minibus.glb', asset: 'fleet/minibus', lod1: 'fleet/minibus_lod1.glb', layout: 'minibus', cab: 'van', zShift: 0 }
+};
+
+const CAB_DECOR = {
+  bus: { charm: [-0.12, 1.5, -5.36], mirror: [-0.28, 2.47, -5.47], flag: [0.32, 1.5, -5.36] },
+  van: { charm: [0.02, 1.21, -2.02], mirror: [0.0, 1.98, -1.68], flag: [0.42, 1.21, -1.98] }
+};
+
+const gltfCache = new Map();
+
+export function modelConfig(kind) {
+  return MODELS[kind] || MODELS.bus;
+}
+
+export function loadVehicleGltf(world, file, asset) {
+  const assets = world && world.assets ? world.assets : null;
+  const given = assets && asset ? assets[asset] : null;
+  if (given && given.scene) {
+    return Promise.resolve(given);
+  }
+  if (gltfCache.has(file)) {
+    return gltfCache.get(file);
+  }
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const job = import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync(`assets/${file}`)).catch((error) => {
+    console.warn(`Vehicle model ${file} failed to load`, error);
+    gltfCache.delete(file);
+    return null;
+  });
+  gltfCache.set(file, job);
+  return job;
+}
+
+export function preloadVehicle(world, kind) {
+  const cfg = modelConfig(kind);
+  return loadVehicleGltf(world, cfg.file, cfg.asset);
+}
+
+function mapZ(ops, z, clamp) {
+  let v = z;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    const k = op[0];
+    if (k === 'cut') {
+      if (v > op[2]) {
+        v -= op[2] - op[1];
+      } else if (v >= op[1]) {
+        if (!clamp) {
+          return NaN;
+        }
+        v = op[1];
+      }
+    } else if (k === 'trimRear') {
+      if (v > op[1]) {
+        if (!clamp) {
+          return NaN;
+        }
+        v = op[1];
+      }
+    } else if (k === 'trimFront') {
+      if (v < op[1]) {
+        if (!clamp) {
+          return NaN;
+        }
+        v = op[1];
+      }
+    } else if (k === 'insert') {
+      if (v > op[1]) {
+        v += op[2];
+      }
+    } else if (k === 'shift') {
+      v += op[1];
+    }
+  }
+  return v;
+}
+
+function nearCutEdge(ops, z) {
+  for (const op of ops) {
+    if (op[0] === 'cut' && (Math.abs(z - op[1]) < 0.06 || Math.abs(z - op[2]) < 0.06)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function busSection(ops, opt) {
+  const map = (z) => mapZ(ops, z, false);
+  const clampMap = (z) => mapZ(ops, z, true);
+  const body = opt.body || 0;
+  const podiums = [];
+  for (const [x0, x1, z0, z1] of PODIUMS) {
+    const a = clampMap(z0);
+    const b = clampMap(z1);
+    if (a === a && b === b && b - a > 0.3) {
+      podiums.push([x0, x1, a, b]);
+    }
+  }
+  const rearStep = opt.rearStep ? clampMap(REAR_STEP_Z) : Infinity;
+  const floorY = (x, z) => {
+    if (z > rearStep) {
+      return REAR_Y;
+    }
+    for (let i = 0; i < podiums.length; i++) {
+      const p = podiums[i];
+      if (x > p[0] && x < p[1] && z > p[2] && z < p[3]) {
+        return PODIUM_Y;
+      }
+    }
+    return FLOOR_Y;
+  };
+  const seats = [];
+  const addSeat = (side, zcBus, top, centre) => {
+    if (opt.dropSeat(zcBus)) {
+      return;
+    }
+    const zc = map(zcBus);
+    if (!(zc === zc)) {
+      return;
+    }
+    const xs = centre ? [0] : side < 0 ? [-0.97, -0.525] : [0.97, 0.525];
+    for (let k = 0; k < xs.length; k++) {
+      const x = xs[k];
+      const z = zc + SEAT_BACK;
+      seats.push({ x, z, y: top - SEAT_DROP, top, side: centre ? 0 : side, aisle: centre || k === 1, approachZ: z - 0.46, floor: floorY(x, z - 0.4), cushionZ: zc, body });
+    }
+  };
+  for (const [side, zc, top] of SEAT_ROWS) {
+    addSeat(side, zc, top, false);
+  }
+  addSeat(0, 5.94, 1.31, true);
+  const poles = [];
+  for (const [x, z] of POLES) {
+    let m = map(z);
+    if (!(m === m)) {
+      if (!nearCutEdge(ops, z)) {
+        continue;
+      }
+      m = clampMap(z);
+    }
+    if (m === m && !poles.some((p) => Math.abs(p[0] - x) < 0.3 && Math.abs(p[1] - m) < 0.3)) {
+      poles.push([x, m]);
+    }
+  }
+  const doors = [];
+  for (const [x, z] of DOOR_POINTS) {
+    const m = map(z);
+    if (m === m) {
+      doors.push({ x, z: m, body });
+    }
+  }
+  const r0 = clampMap(-3.55);
+  const r1 = clampMap(4.85);
+  const rails = r1 - r0 > 0.6 ? [[-RAIL_X, r0, r1], [RAIL_X, r0, r1]] : [];
+  const candidates = [];
+  const xs = [-0.17, 0.17, -0.5, 0.5, -0.85];
+  for (let zb = -3.85; zb <= 5.0; zb += 0.42) {
+    for (let k = 0; k < xs.length; k++) {
+      const x = xs[k];
+      if (zb < -3.7 && x < 0.3) {
+        continue;
+      }
+      const z = map(zb + (k % 2) * 0.21);
+      if (!(z === z) || z > rearStep - 0.25) {
+        continue;
+      }
+      if (seats.some((s) => Math.abs(s.x - x) < 0.32 && z > s.cushionZ - 0.42 && z < s.cushionZ + 0.48)) {
+        continue;
+      }
+      if (podiums.some((p) => x > p[0] - 0.1 && x < p[1] + 0.1 && z > p[2] - 0.1 && z < p[3] + 0.1)) {
+        continue;
+      }
+      if (x > 0.45 && doors.some((d) => Math.abs(d.z - z) < 0.75)) {
+        continue;
+      }
+      if (poles.some((p) => Math.abs(p[0] - x) < 0.2 && Math.abs(p[1] - z) < 0.2)) {
+        continue;
+      }
+      candidates.push({ x, z, y: FLOOR_Y, heading: Math.abs(x) < 0.3 ? (k % 2 ? Math.PI : 0) : x > 0 ? -Math.PI / 2 : Math.PI / 2, hold: Math.abs(x) < 0.3 ? 'rail' : 'free', body, rank: Math.abs(x) });
+    }
+  }
+  candidates.sort((a, b) => a.rank - b.rank || a.z - b.z);
+  return { seats, poles, doors, rails, podiums, rearStep, floorY, standing: candidates, body, zMin: mapZ(ops, -6, true), zMax: mapZ(ops, 6.4, true) };
+}
+
+function composeLayout(sections, standingCount, extra) {
+  const seats = [];
+  const pool = [];
+  const doors = [];
+  for (const sec of sections) {
+    seats.push(...sec.seats);
+    pool.push(...sec.standing);
+    doors.push(...sec.doors);
+  }
+  pool.sort((a, b) => a.rank - b.rank);
+  const standing = pool.slice(0, Math.max(0, standingCount)).map(({ rank, ...p }) => p);
+  doors.sort((a, b) => a.z - b.z);
+  const split = extra && Number.isFinite(extra.split) ? extra.split : Infinity;
+  const sectionAt = (z) => (sections.length > 1 && z > split ? sections[1] : sections[0]);
+  return {
+    seats,
+    standing,
+    doors: doors.map((d, index) => ({ index, x: d.x, z: d.z, body: d.body })),
+    aisleX: 0,
+    entryX: 0.3,
+    aisleMin: sections[0].zMin + 1.9,
+    aisleMax: sections[sections.length - 1].zMax - 1.0,
+    floorY: (x, z) => sectionAt(z).floorY(x, z),
+    bodyOf: (z) => (z > split ? 1 : 0),
+    split,
+    bodies: sections.length,
+    railY: RAIL_Y,
+    railX: RAIL_X,
+    sections
+  };
+}
+
+function minibusLayout(standingCount) {
+  const seats = [];
+  const rows = [
+    [-0.517, 1.04, [-0.72]],
+    [0.203, 1.04, [-0.72, -0.27]],
+    [0.923, 1.04, [-0.72, -0.27, 0.7]],
+    [1.643, 1.04, [-0.72, -0.27, 0.7]],
+    [2.363, 1.04, [-0.72, -0.27, 0.7]],
+    [3.123, 1.09, [-0.7, -0.24, 0.24, 0.7]]
+  ];
+  const floorY = (x, z) => (x > 0.62 && z > -1.25 && z < 0.12 ? 0.44 : 0.55);
+  for (const [centre, top, xs] of rows) {
+    const zc = centre - 0.05;
+    for (const x of xs) {
+      const z = zc + SEAT_BACK;
+      seats.push({ x, z, y: top - SEAT_DROP, top, side: x < 0.22 ? -1 : 1, aisle: Math.abs(x - 0.22) < 0.55, approachZ: z - 0.46, floor: 0.55, cushionZ: zc, body: 0 });
+    }
+  }
+  for (const x of [0.3, 0.7]) {
+    const zc = -1.417;
+    seats.push({ x, z: zc + SEAT_BACK, y: 1.07 - SEAT_DROP, top: 1.07, side: 1, aisle: false, approachZ: zc + SEAT_BACK + 0.62, floor: 0.58, cushionZ: zc, body: 0, front: true });
+  }
+  const spots = [[0.22, -0.2], [0.22, 0.55], [0.22, 1.28], [0.22, 2.0], [0.55, -0.78], [0.5, -0.2], [0.22, 2.7]];
+  const standing = spots.slice(0, Math.max(0, standingCount)).map(([x, z]) => ({ x, z, y: 0.55, heading: x > 0.4 ? -Math.PI / 2 : 0, hold: 'free', body: 0 }));
+  const section = {
+    poles: [[0.74, -1.27], [0.74, 0.16]],
+    rails: [[0.22, -0.9, 2.9]],
+    podiums: [],
+    rearStep: Infinity,
+    floorY,
+    body: 0,
+    seats,
+    doors: [{ x: 0.8, z: -0.56, body: 0 }],
+    ceiling: 2.42,
+    railY: 2.2,
+    zMin: -3.17,
+    zMax: 3.57
+  };
+  return {
+    seats,
+    standing,
+    doors: [{ index: 0, x: 0.8, z: -0.56, body: 0 }],
+    aisleX: 0.22,
+    entryX: 0.5,
+    aisleMin: -1.0,
+    aisleMax: 3.0,
+    floorY,
+    bodyOf: () => 0,
+    split: Infinity,
+    bodies: 1,
+    railY: 2.2,
+    railX: 0.22,
+    sections: [section]
+  };
+}
+
+export function interiorLayoutFor(kind, standingCount) {
+  const cfg = modelConfig(kind);
+  const standing = Number.isFinite(standingCount) ? standingCount : 66;
+  if (cfg.layout === 'minibus') {
+    return minibusLayout(standing);
+  }
+  if (cfg.layout === 'midibus') {
+    const sec = busSection([['cut', 3.7, 5.0], ['cut', 0.175, 1.525], ['shift', 0.675]], { dropSeat: (zc) => (zc > 0.05 && zc < 1.9) || (zc > 3.55 && zc < 4.95), rearStep: true });
+    return composeLayout([sec], standing);
+  }
+  if (cfg.layout === 'artic18') {
+    const a = cfg.articulated;
+    const front = busSection([['trimRear', a.frontEnd]], { dropSeat: (zc) => zc > 2.95, rearStep: false, body: 0 });
+    const rear = busSection([['trimFront', -1.15], ['insert', 1.2, 0.55], ['shift', 5.77]], { dropSeat: (zc) => zc < -0.95, rearStep: true, body: 1 });
+    front.zMax = a.frontEnd;
+    rear.zMin = a.trailerFront;
+    return composeLayout([front, rear], standing, { split: a.hitchZ });
+  }
+  return composeLayout([busSection([], { dropSeat: () => false, rearStep: true })], standing);
+}
 
 export function busFloorY(x, z) {
   if (z > REAR_STEP_Z) {
@@ -564,87 +852,75 @@ export function busFloorY(x, z) {
   return FLOOR_Y;
 }
 
-function interiorLayout() {
-  const seats = [];
-  for (const [side, zc, top] of SEAT_ROWS) {
-    const xs = side < 0 ? [-0.97, -0.525] : [0.97, 0.525];
-    for (let k = 0; k < 2; k++) {
-      const x = xs[k];
-      const z = zc + SEAT_BACK;
-      seats.push({ x, z, y: top - SEAT_DROP, top, side, aisle: k === 1, approachZ: z - 0.46, floor: busFloorY(x, z - 0.4), cushionZ: zc });
-    }
-  }
-  seats.push({ x: 0, z: 5.94 + SEAT_BACK, y: 1.31 - SEAT_DROP, top: 1.31, side: 0, aisle: true, approachZ: 5.94 + SEAT_BACK - 0.46, floor: REAR_Y, cushionZ: 5.94 });
-  const standing = [];
-  for (let z = -3.3; z <= 4.55; z += 0.62) {
-    standing.push({ x: 0.2, z, y: FLOOR_Y, heading: 0, hold: 'rail' });
-    standing.push({ x: -0.2, z: z + 0.31, y: FLOOR_Y, heading: Math.PI, hold: 'rail' });
-  }
-  const free = [[0.62, -0.95, 1.2], [0.72, -0.2, 2.4], [0.35, 0.05, -0.6], [-0.85, -1.05, 0.9], [-0.95, -0.25, 1.6], [-0.6, 0.25, -2.2], [0.7, 3.95, 2.0], [0.7, 4.6, 1.0], [0.62, -3.62, 0.3]];
-  for (const [x, z, heading] of free) {
-    standing.push({ x, z, y: busFloorY(x, z), heading, hold: 'free' });
-  }
-  const doors = DOOR_POINTS.map(([x, z], index) => ({ index, x, z }));
-  return { seats, standing, doors, aisleX: 0, aisleMin: -3.75, aisleMax: 5.4, floorY: busFloorY, railY: RAIL_Y, railX: RAIL_X };
-}
-
-function buildInterior(owned) {
+function buildInterior(owned, section, zOffset, materials) {
   const group = new THREE.Group();
   group.name = 'interior_detail';
-  const matPole = new THREE.MeshStandardMaterial({ color: 0xe2a90f, roughness: 0.32, metalness: 0.25, name: 'InteriorPole' });
-  const matDark = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.6, metalness: 0.3, name: 'InteriorHanger' });
-  const matFloor = new THREE.MeshStandardMaterial({ color: 0x2f3237, roughness: 0.9, metalness: 0, name: 'InteriorPodium' });
-  const matStep = new THREE.MeshStandardMaterial({ color: 0xd8a000, roughness: 0.55, metalness: 0, name: 'InteriorStep' });
-  const matButton = new THREE.MeshStandardMaterial({ color: 0xc0141c, roughness: 0.4, emissive: 0x400004, name: 'InteriorButton' });
-  owned.materials.push(matPole, matDark, matFloor, matStep, matButton);
   const pole = [];
   const dark = [];
   const floor = [];
   const step = [];
   const button = [];
+  const validator = [];
+  const ceiling = section.ceiling || CEILING_Y;
+  const railY = section.railY || RAIL_Y;
+  const dz = zOffset || 0;
   const cyl = (list, r, x0, y0, z0, x1, y1, z1, seg) => {
-    const a = new THREE.Vector3(x0, y0, z0);
-    const b = new THREE.Vector3(x1, y1, z1);
+    const a = new THREE.Vector3(x0, y0, z0 - dz);
+    const b = new THREE.Vector3(x1, y1, z1 - dz);
     const len = a.distanceTo(b);
     const g = new THREE.CylinderGeometry(r, r, len, seg || 10, 1, true);
     const dir = b.clone().sub(a).normalize();
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
-    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
     list.push(g);
   };
   const box = (list, x0, x1, y0, y1, z0, z1) => {
     const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
-    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 - dz);
     list.push(g);
   };
-  for (const [x0, x1, z0, z1] of PODIUMS) {
+  for (const [x0, x1, z0, z1] of section.podiums) {
     box(floor, x0, x1, FLOOR_Y, PODIUM_Y, z0, z1);
     const inner = x0 < 0 ? x1 : x0;
     box(step, inner - 0.025, inner + 0.025, PODIUM_Y - 0.004, PODIUM_Y + 0.004, z0, z1);
     box(step, x0, x1, PODIUM_Y - 0.004, PODIUM_Y + 0.004, z0, z0 + 0.05);
   }
-  box(step, -1.2, 1.2, REAR_Y - 0.004, REAR_Y + 0.004, REAR_STEP_Z, REAR_STEP_Z + 0.05);
-  for (const [x, z] of POLES) {
-    const y0 = busFloorY(x, z);
-    cyl(pole, 0.019, x, y0, z, x, CEILING_Y, z, 10);
+  if (Number.isFinite(section.rearStep)) {
+    box(step, -1.2, 1.2, REAR_Y - 0.004, REAR_Y + 0.004, section.rearStep, section.rearStep + 0.05);
+  }
+  for (const [x, z] of section.poles) {
+    const y0 = section.floorY(x, z);
+    cyl(pole, 0.019, x, y0, z, x, ceiling, z, 10);
     const face = x > 0.5 ? -1 : x < -0.5 ? 1 : x >= 0 ? -1 : 1;
     box(button, x + face * 0.02 - 0.025, x + face * 0.02 + 0.025, 1.38 + y0 - FLOOR_Y, 1.44 + y0 - FLOOR_Y, z - 0.03, z + 0.03);
   }
-  for (const side of [-1, 1]) {
-    const x = side * RAIL_X;
-    cyl(pole, 0.016, x, RAIL_Y, -3.55, x, RAIL_Y, 4.85, 8);
-    for (let z = -3.4; z <= 4.8; z += 1.6) {
-      cyl(dark, 0.012, x, RAIL_Y, z, x, CEILING_Y, z, 6);
+  for (const [x, z0, z1] of section.rails) {
+    cyl(pole, 0.016, x, railY, z0, x, railY, z1, 8);
+    for (let z = z0 + 0.15; z <= z1 - 0.05; z += 1.6) {
+      cyl(dark, 0.012, x, railY, z, x, ceiling, z, 6);
     }
-    for (let z = -3.1; z <= 4.6; z += 0.55) {
-      cyl(dark, 0.011, x, RAIL_Y - 0.2, z, x, RAIL_Y, z, 5);
+    for (let z = z0 + 0.45; z <= z1 - 0.2; z += 0.55) {
+      cyl(dark, 0.011, x, railY - 0.2, z, x, railY, z, 5);
       const ring = new THREE.TorusGeometry(0.055, 0.011, 5, 12);
       ring.rotateY(Math.PI / 2);
-      ring.translate(x, RAIL_Y - 0.25, z);
+      ring.translate(x, railY - 0.25, z - dz);
       dark.push(ring);
     }
   }
+  if (section.ceiling) {
+    for (const [x, z0, z1] of section.rails) {
+      for (let z = z0 + 0.4; z < z1; z += 1.2) {
+        box(button, x - 0.03, x + 0.03, ceiling - 0.03, ceiling, z - 0.03, z + 0.03);
+      }
+    }
+    const d = section.doors[0];
+    box(validator, d.x - 0.25, d.x - 0.13, 1.25, 1.45, d.z + 0.62, d.z + 0.74);
+    cyl(dark, 0.02, d.x - 0.19, section.floorY(d.x, d.z), d.z + 0.68, d.x - 0.19, 1.25, d.z + 0.68, 8);
+  }
   const make = (list, material, name) => {
+    if (list.length === 0) {
+      return null;
+    }
     const g = mergeGeometries(list.map((item) => (item.index ? item.toNonIndexed() : item)), false);
     for (const item of list) {
       item.dispose();
@@ -657,12 +933,26 @@ function buildInterior(owned) {
     group.add(mesh);
     return mesh;
   };
-  make(pole, matPole, 'interior_poles');
-  make(dark, matDark, 'interior_hangers');
-  make(floor, matFloor, 'interior_podiums');
-  make(step, matStep, 'interior_steps');
-  make(button, matButton, 'interior_buttons');
+  make(pole, materials.pole, 'interior_poles');
+  make(dark, materials.dark, 'interior_hangers');
+  make(floor, materials.floor, 'interior_podiums');
+  make(step, materials.step, 'interior_steps');
+  make(button, materials.button, 'interior_buttons');
+  make(validator, materials.validator, 'interior_validators');
   return group;
+}
+
+function interiorMaterials(owned) {
+  const m = {
+    pole: new THREE.MeshStandardMaterial({ color: 0xe2a90f, roughness: 0.32, metalness: 0.25, name: 'InteriorPole' }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.6, metalness: 0.3, name: 'InteriorHanger' }),
+    floor: new THREE.MeshStandardMaterial({ color: 0x2f3237, roughness: 0.9, metalness: 0, name: 'InteriorPodium' }),
+    step: new THREE.MeshStandardMaterial({ color: 0xd8a000, roughness: 0.55, metalness: 0, name: 'InteriorStep' }),
+    button: new THREE.MeshStandardMaterial({ color: 0xc0141c, roughness: 0.4, emissive: 0x400004, name: 'InteriorButton' }),
+    validator: new THREE.MeshStandardMaterial({ color: 0xe8b818, roughness: 0.45, emissive: 0x201400, name: 'InteriorValidator' })
+  };
+  owned.materials.push(...Object.values(m));
+  return m;
 }
 
 function collectMaterials(root) {
@@ -677,18 +967,18 @@ function collectMaterials(root) {
   return [...set];
 }
 
-function slimPillars(mesh, owned) {
+function slimPillars(mesh, owned, dz) {
   const geometry = mesh.geometry.clone();
   const pos = geometry.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
-    const z = pos.getZ(i);
+    const z = pos.getZ(i) - dz;
     if (y < PILLAR_Y0 || y > PILLAR_Y1 || z < PILLAR_Z0 || z > PILLAR_Z1 || Math.abs(x) < PILLAR_X) {
       continue;
     }
     const side = Math.sign(x);
-    pos.setXYZ(i, side * (PILLAR_APEX_X - (PILLAR_APEX_X - Math.abs(x)) * PILLAR_SLIM), y, PILLAR_APEX_Z + (z - PILLAR_APEX_Z) * PILLAR_SLIM);
+    pos.setXYZ(i, side * (PILLAR_APEX_X - (PILLAR_APEX_X - Math.abs(x)) * PILLAR_SLIM), y, PILLAR_APEX_Z + (z - PILLAR_APEX_Z) * PILLAR_SLIM + dz);
   }
   pos.needsUpdate = true;
   geometry.computeBoundingBox();
@@ -718,9 +1008,272 @@ function cloneMaterialOn(mesh, owned, cache) {
   return clone;
 }
 
-export async function createBusModel(world, kind, spec) {
+function glassIslands(mesh, refInv) {
+  const g = mesh.geometry;
+  const pos = g.attributes.position;
+  const index = g.index;
+  const n = pos.count;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    parent[i] = i;
+  }
+  const find = (a) => {
+    while (parent[a] !== a) {
+      parent[a] = parent[parent[a]];
+      a = parent[a];
+    }
+    return a;
+  };
+  const tri = index ? index.count / 3 : n / 3;
+  const at = (k) => (index ? index.getX(k) : k);
+  for (let t = 0; t < tri; t++) {
+    const a = find(at(t * 3));
+    const b = find(at(t * 3 + 1));
+    const c = find(at(t * 3 + 2));
+    parent[b] = a;
+    parent[find(c)] = a;
+  }
+  const boxes = new Map();
+  const v = new THREE.Vector3();
+  mesh.updateWorldMatrix(true, false);
+  const toRef = new THREE.Matrix4().multiplyMatrices(refInv, mesh.matrixWorld);
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    v.fromBufferAttribute(pos, i).applyMatrix4(toRef);
+    let b = boxes.get(r);
+    if (!b) {
+      b = { min: v.clone(), max: v.clone(), bottom: [], top: [] };
+      boxes.set(r, b);
+    }
+    b.min.min(v);
+    b.max.max(v);
+  }
+  return [...boxes.values()];
+}
+
+function wiperRig(frontPane, owned) {
+  if (!frontPane) {
+    return null;
+  }
+  const minX = frontPane.min.x;
+  const maxX = frontPane.max.x;
+  const width = maxX - minX;
+  const height = frontPane.max.y - frontPane.min.y;
+  const slope = frontPane.max.z - frontPane.min.z;
+  const up = new THREE.Vector3(0, height, frontPane.slant > 0 ? slope : 0).normalize();
+  const right = new THREE.Vector3(1, 0, 0);
+  const normal = new THREE.Vector3().crossVectors(right, up).normalize();
+  const length = Math.min(0.95, height * 0.82, width * 0.42);
+  const group = new THREE.Group();
+  group.name = 'wipers';
+  const mat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.6, metalness: 0.2, name: 'Wiper' });
+  owned.materials.push(mat);
+  const armGeo = new THREE.BoxGeometry(length, 0.018, 0.012);
+  armGeo.translate(length / 2, 0, 0);
+  const bladeGeo = new THREE.BoxGeometry(length * 0.86, 0.03, 0.02);
+  bladeGeo.translate(length * 0.55, 0.0, -0.012);
+  owned.geometries.push(armGeo, bladeGeo);
+  const arms = [];
+  const bottomZ = frontPane.slant > 0 ? frontPane.min.z : (frontPane.min.z + frontPane.max.z) / 2;
+  const basis = new THREE.Matrix4().makeBasis(right, up, normal);
+  for (const fx of [0.22, 0.62]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(minX + width * fx, frontPane.min.y + 0.05, bottomZ - 0.035);
+    pivot.quaternion.setFromRotationMatrix(basis);
+    const arm = new THREE.Group();
+    arm.add(new THREE.Mesh(armGeo, mat));
+    arm.add(new THREE.Mesh(bladeGeo, mat));
+    arm.rotation.z = 0.12;
+    pivot.add(arm);
+    group.add(pivot);
+    arms.push(arm);
+  }
+  return { group, arms, phase: 0 };
+}
+
+function frontPaneOf(root) {
+  let best = null;
+  root.updateWorldMatrix(true, true);
+  const refInv = root.matrixWorld.clone().invert();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || o.material.name !== 'Glass') {
+      return;
+    }
+    if (o.parent && o.parent.name && o.parent.name.startsWith('door_')) {
+      return;
+    }
+    if (o.name.startsWith('door_')) {
+      return;
+    }
+    for (const b of glassIslands(o, refInv)) {
+      const dx = b.max.x - b.min.x;
+      if (dx < 1.2) {
+        continue;
+      }
+      if (!best || b.min.z < best.min.z) {
+        best = b;
+      }
+    }
+  });
+  if (best) {
+    best.slant = best.max.z - best.min.z > 0.25 ? 1 : 0;
+  }
+  return best;
+}
+
+function sidePanes(root, bodyFilter) {
+  const panes = [];
+  root.updateWorldMatrix(true, true);
+  const refInv = root.matrixWorld.clone().invert();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || o.material.name !== 'Glass' || !bodyFilter(o)) {
+      return;
+    }
+    let p = o;
+    while (p) {
+      if (p.name && p.name.startsWith('door_')) {
+        return;
+      }
+      p = p.parent;
+    }
+    for (const b of glassIslands(o, refInv)) {
+      const dx = b.max.x - b.min.x;
+      const dz = b.max.z - b.min.z;
+      if (dx < 0.12 && dz > 0.35 && Math.abs(b.min.x) > 0.8) {
+        panes.push({ x: (b.min.x + b.max.x) / 2, z0: b.min.z, z1: b.max.z, top: b.max.y });
+      }
+    }
+  });
+  return panes;
+}
+
+function curtainMesh(panes, owned, material) {
+  const pos = [];
+  const pleat = 0.07;
+  const drop = 0.13;
+  for (const p of panes) {
+    const side = Math.sign(p.x) || 1;
+    const x = p.x - side * 0.05;
+    const n = Math.max(2, Math.round((p.z1 - p.z0) / pleat));
+    const step = (p.z1 - p.z0) / n;
+    for (let i = 0; i < n; i++) {
+      const za = p.z0 + i * step;
+      const zb = za + step;
+      const xa = x - side * (i % 2 ? 0.018 : 0);
+      const xb = x - side * ((i + 1) % 2 ? 0.018 : 0);
+      const y1 = p.top - 0.01;
+      const y0 = y1 - drop;
+      pos.push(xa, y1, za, xa, y0, za, xb, y1, zb, xb, y1, zb, xa, y0, za, xb, y0, zb);
+    }
+  }
+  if (pos.length === 0) {
+    return null;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  owned.geometries.push(g);
+  const mesh = new THREE.Mesh(g, material);
+  mesh.name = 'decor_curtains';
+  mesh.castShadow = false;
+  return mesh;
+}
+
+function decorationBuilders(owned) {
+  const mats = {
+    red: new THREE.MeshStandardMaterial({ color: 0xa3182e, roughness: 0.45, metalness: 0.1, name: 'DecorRed' }),
+    gold: new THREE.MeshStandardMaterial({ color: 0xc9a13d, roughness: 0.35, metalness: 0.7, name: 'DecorGold' }),
+    bead: new THREE.MeshStandardMaterial({ color: 0x3b2418, roughness: 0.35, metalness: 0.1, name: 'DecorBead' }),
+    flag: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide, name: 'DecorFlag' }),
+    stick: new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.5, metalness: 0.4, name: 'DecorStick' }),
+    curtain: new THREE.MeshStandardMaterial({ color: 0x7a1f2e, roughness: 0.95, side: THREE.DoubleSide, name: 'DecorCurtain' })
+  };
+  owned.materials.push(...Object.values(mats));
+  const keep = (g) => {
+    owned.geometries.push(g);
+    return g;
+  };
+  return {
+    mats,
+    charm(at) {
+      const g = new THREE.Group();
+      g.name = 'decor_charm';
+      const fruit = new THREE.Mesh(keep(new THREE.SphereGeometry(0.034, 14, 10)), mats.red);
+      fruit.scale.set(1, 0.92, 1);
+      fruit.position.y = 0.034;
+      const crown = new THREE.Mesh(keep(new THREE.ConeGeometry(0.014, 0.024, 6)), mats.gold);
+      crown.position.y = 0.074;
+      const base = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.022, 0.026, 0.008, 12)), mats.gold);
+      g.add(fruit, crown, base);
+      g.position.fromArray(at);
+      return { object: g, swing: null };
+    },
+    beads(at) {
+      const g = new THREE.Group();
+      g.name = 'decor_beads';
+      const mirror = new THREE.Mesh(keep(new THREE.BoxGeometry(0.26, 0.07, 0.02)), mats.stick);
+      g.add(mirror);
+      const swing = new THREE.Group();
+      swing.position.set(0.02, -0.04, 0.0);
+      const bead = keep(new THREE.IcosahedronGeometry(0.0085, 0));
+      const parts = [];
+      const loop = 22;
+      for (let i = 0; i < loop; i++) {
+        const a = (i / loop) * Math.PI * 2;
+        const b = bead.clone();
+        b.translate(Math.sin(a) * 0.045, -0.12 - Math.cos(a) * 0.1, 0);
+        parts.push(b);
+      }
+      const tassel = new THREE.ConeGeometry(0.014, 0.06, 6);
+      tassel.translate(0, -0.25, 0);
+      parts.push(tassel);
+      const merged = keep(mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)), false));
+      for (const p of parts) {
+        p.dispose();
+      }
+      swing.add(new THREE.Mesh(merged, mats.bead));
+      const cross = new THREE.Mesh(keep(new THREE.BoxGeometry(0.008, 0.04, 0.004)), mats.gold);
+      cross.position.set(0, -0.3, 0);
+      const bar = new THREE.Mesh(keep(new THREE.BoxGeometry(0.026, 0.008, 0.004)), mats.gold);
+      bar.position.set(0, -0.292, 0);
+      swing.add(cross, bar);
+      g.add(swing);
+      g.position.fromArray(at);
+      return { object: g, swing };
+    },
+    flag(at) {
+      const g = new THREE.Group();
+      g.name = 'decor_flag';
+      const stick = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.003, 0.003, 0.2, 6)), mats.stick);
+      stick.position.y = 0.1;
+      const base = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.018, 0.022, 0.01, 10)), mats.stick);
+      const cloth = new THREE.PlaneGeometry(0.15, 0.1, 6, 3);
+      const colors = [];
+      const c = new THREE.Color();
+      const p = cloth.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i);
+        c.set(y > 0.017 ? 0xd90012 : y > -0.017 ? 0x0033a0 : 0xf2a800);
+        colors.push(c.r, c.g, c.b);
+        p.setZ(i, Math.sin((p.getX(i) + 0.075) * 30) * 0.006);
+      }
+      cloth.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      cloth.computeVertexNormals();
+      keep(cloth);
+      const flag = new THREE.Mesh(cloth, mats.flag);
+      flag.position.set(0.075, 0.15, 0);
+      flag.rotation.y = -0.5;
+      g.add(stick, base, flag);
+      g.position.fromArray(at);
+      return { object: g, swing: null };
+    }
+  };
+}
+
+export async function createBusModel(world, kind, spec, options = {}) {
   const owned = { materials: [], textures: [], geometries: [] };
-  const gltf = await resolveGltf(world, spec);
+  const cfg = modelConfig(kind);
+  const gltf = await loadVehicleGltf(world, cfg.file, cfg.asset);
   let source;
   let procedural = false;
   if (gltf && gltf.scene) {
@@ -740,6 +1293,38 @@ export async function createBusModel(world, kind, spec) {
   inner.position.y = -ROLL_CENTRE;
   pivot.add(inner);
   root.add(pivot);
+  const art = !procedural && cfg.articulated ? cfg.articulated : null;
+  let trailer = null;
+  if (art) {
+    const node = source.getObjectByName('trailer');
+    if (node) {
+      const troot = new THREE.Group();
+      troot.name = 'trailer_root';
+      troot.rotation.order = 'YXZ';
+      troot.position.copy(node.position);
+      const tpivot = new THREE.Group();
+      tpivot.name = 'trailer_pivot';
+      tpivot.position.y = ROLL_CENTRE;
+      const tinner = new THREE.Group();
+      tinner.name = 'trailer_inner';
+      tinner.position.y = -ROLL_CENTRE;
+      tpivot.add(tinner);
+      troot.add(tpivot);
+      const twheels = [];
+      for (const child of [...node.children]) {
+        if (child.name === 'wheel_TL' || child.name === 'wheel_TR') {
+          child.rotation.order = 'YXZ';
+          troot.add(child);
+          twheels.push(child);
+        } else {
+          tinner.add(child);
+        }
+      }
+      node.parent.remove(node);
+      root.add(troot);
+      trailer = { root: troot, pivot: tpivot, inner: tinner, wheels: twheels, hitchZ: node.position.z };
+    }
+  }
   const wheels = [];
   for (const name of WHEELS) {
     const node = source.getObjectByName(name);
@@ -764,12 +1349,6 @@ export async function createBusModel(world, kind, spec) {
       const glass = name === 'Glass' || (o.material && o.material.transparent);
       o.castShadow = !glass && !name.startsWith('light_');
       o.receiveShadow = !glass;
-    }
-  });
-  root.traverse((o) => {
-    if (o.isMesh && o.material && LIVERY[o.material.name] !== undefined) {
-      const m = cloneMaterialOn(o, owned, cache);
-      m.color.setHex(LIVERY[m.name]);
     }
   });
   const lamps = {};
@@ -840,33 +1419,41 @@ export async function createBusModel(world, kind, spec) {
       m.forceSinglePass = true;
     }
   });
+  const busCab = !procedural && cfg.cab === 'bus';
   const steering = root.getObjectByName('steering_wheel');
-  if (steering && !procedural && kind === 'bus') {
+  if (steering && busCab) {
     steering.position.y += WHEEL_RAISE;
     steering.position.z += WHEEL_PULL;
   }
-  const mirrorLeft = !procedural && kind === 'bus' ? root.getObjectByName('mirror_L') : null;
+  const mirrorLeft = busCab ? root.getObjectByName('mirror_L') : null;
   if (mirrorLeft) {
     mirrorLeft.scale.x *= MIRROR_REACH;
     mirrorLeft.rotation.y += MIRROR_SWING;
   }
-  if (!procedural && kind === 'bus') {
+  if (busCab) {
     for (const name of PILLAR_MESHES) {
-      const node = root.getObjectByName(name);
+      const node = inner.getObjectByName(name);
       if (node && node.isMesh) {
-        slimPillars(node, owned);
+        slimPillars(node, owned, 0);
       }
     }
-    const panel = root.getObjectByName('cabin_3');
+    const panel = inner.getObjectByName('cabin_3');
     if (panel && panel.isMesh) {
       dashGlow(panel, owned);
     }
   }
+  const staticBellows = root.getObjectByName('bellows');
   const steeringBaseY = steering ? steering.rotation.y : 0;
+  const imats = interiorMaterials(owned);
   let interior = null;
-  if (!procedural && kind === 'bus') {
-    inner.add(buildInterior(owned));
-    interior = interiorLayout();
+  if (!procedural) {
+    const standing = Number.isFinite(options.standing) ? options.standing : Number.isFinite(spec.standing) ? spec.standing : 66;
+    interior = interiorLayoutFor(kind, standing);
+    const secs = interior.sections;
+    inner.add(buildInterior(owned, secs[0], 0, imats));
+    if (secs[1] && trailer) {
+      trailer.inner.add(buildInterior(owned, secs[1], trailer.hitchZ, imats));
+    }
   }
   const driverEye = root.getObjectByName('driver_eye') || (() => {
     const eye = new THREE.Object3D();
@@ -875,6 +1462,8 @@ export async function createBusModel(world, kind, spec) {
     inner.add(eye);
     return eye;
   })();
+  const steeringPos = steering ? steering.position.clone() : new THREE.Vector3(-0.72, 1.36, -4.98);
+  const seatOrigin = cfg.cab === 'van' ? { x: steeringPos.x, top: 1.12, z: -1.33, floor: 0.58 } : { x: -0.72, top: 1.15, z: -4.36 + (cfg.zShift || 0), floor: 0.62 };
   const doorDefs = Array.isArray(spec.doorDefs) && spec.doorDefs.length ? spec.doorDefs : DEFAULT_DOORS;
   const doors = [];
   for (const def of doorDefs) {
@@ -895,21 +1484,176 @@ export async function createBusModel(world, kind, spec) {
   }
   let headlight = null;
   const quality = world && world.quality ? world.quality : 'medium';
-  if (quality !== 'low') {
+  if (quality !== 'low' && options.headlight !== false) {
+    const front = spec.bodyCentreZ - spec.length / 2;
     headlight = new THREE.SpotLight(0xfff4e0, 0, 90, 0.55, 0.6, 1.8);
     headlight.name = 'bus_headlight';
     headlight.castShadow = false;
-    headlight.position.set(0, 0.85, -5.9);
-    headlight.target.position.set(0, -0.6, -30);
+    headlight.position.set(0, 0.85, front - 0.25);
+    headlight.target.position.set(0, -0.6, front - 24);
     inner.add(headlight);
     inner.add(headlight.target);
   }
+
+  let bellows = null;
+  if (trailer && staticBellows && staticBellows.isMesh) {
+    staticBellows.visible = false;
+    bellows = createBellows(art, staticBellows.material, owned);
+    root.add(bellows.mesh);
+  }
+
+  const wipers = procedural ? null : wiperRig(frontPaneOf(inner), owned);
+  if (wipers) {
+    inner.add(wipers.group);
+  }
+
+  const poleNodes = cfg.poles ? [root.getObjectByName('pole_L'), root.getObjectByName('pole_R')] : [null, null];
+  const poleBase = poleNodes.map((p) => (p ? { y: p.rotation.y, x: p.rotation.x } : null));
+  for (const p of poleNodes) {
+    if (p) {
+      p.rotation.order = 'YXZ';
+    }
+  }
+
+  const liveryMats = [];
+  const interiorMats = [];
+  root.traverse((o) => {
+    if (o.isMesh && o.material && !Array.isArray(o.material)) {
+      if (LIVERY_SLOTS[o.material.name] && !liveryMats.includes(o.material)) {
+        liveryMats.push(o.material);
+      }
+      if (INTERIOR_SLOTS[o.material.name] && !interiorMats.includes(o.material)) {
+        interiorMats.push(o.material);
+      }
+    }
+  });
+
+  const decor = decorationBuilders(owned);
+  const decorItems = {};
+  const decorAt = CAB_DECOR[cfg.cab] || CAB_DECOR.bus;
+  const decorShift = cfg.zShift || 0;
+  function decoration(id) {
+    if (decorItems[id] !== undefined) {
+      return decorItems[id];
+    }
+    let item = null;
+    if (!procedural) {
+      const at = (p) => [p[0], p[1], p[2] + decorShift];
+      if (id === 'charm') {
+        item = decor.charm(at(decorAt.charm));
+      } else if (id === 'beads') {
+        item = decor.beads(at(decorAt.mirror));
+      } else if (id === 'flag') {
+        item = decor.flag(at(decorAt.flag));
+      } else if (id === 'curtains') {
+        const g = new THREE.Group();
+        g.name = 'decor_curtains';
+        const front = curtainMesh(sidePanes(inner, (o) => !trailer || !isInside(o, trailer.root)), owned, decor.mats.curtain);
+        if (front) {
+          inner.add(front);
+          g.userData.parts = [front];
+        }
+        if (trailer) {
+          const rear = curtainMesh(sidePanes(trailer.inner, () => true), owned, decor.mats.curtain);
+          if (rear) {
+            trailer.inner.add(rear);
+            (g.userData.parts = g.userData.parts || []).push(rear);
+          }
+        }
+        item = { object: g, swing: null, parts: g.userData.parts || [] };
+      }
+      if (item && item.object && id !== 'curtains') {
+        inner.add(item.object);
+      }
+    }
+    decorItems[id] = item;
+    return item;
+  }
+
+  function setDecorations(ids) {
+    const want = new Set(Array.isArray(ids) ? ids : []);
+    for (const id of ['charm', 'beads', 'flag', 'curtains']) {
+      const on = want.has(id);
+      if (!on && decorItems[id] === undefined) {
+        continue;
+      }
+      const item = decoration(id);
+      if (!item) {
+        continue;
+      }
+      if (item.parts) {
+        for (const p of item.parts) {
+          p.visible = on;
+        }
+      } else {
+        item.object.visible = on;
+      }
+    }
+  }
+
+  const tmpColor = new THREE.Color();
+  function setLivery(colors) {
+    const c = colors || DEFAULT_LIVERY;
+    for (const m of liveryMats) {
+      const slot = LIVERY_SLOTS[m.name];
+      const hex = c[slot] || DEFAULT_LIVERY[slot];
+      if (m.color && hex) {
+        m.color.set(hex);
+      }
+    }
+    if (lod) {
+      lod.setLivery(c);
+    }
+  }
+
+  function setInterior(colors) {
+    const c = colors || DEFAULT_INTERIOR;
+    for (const m of interiorMats) {
+      const slot = INTERIOR_SLOTS[m.name];
+      const hex = c[slot] || DEFAULT_INTERIOR[slot];
+      if (m.color && hex) {
+        tmpColor.set(hex);
+        if (slot === 'floor' && m.name === 'Floor') {
+          tmpColor.multiplyScalar(0.9);
+        }
+        m.color.copy(tmpColor);
+      }
+    }
+    for (const m of [imats.pole, imats.floor]) {
+      const slot = INTERIOR_SLOTS[m.name];
+      if (c[slot]) {
+        m.color.set(c[slot]);
+      }
+    }
+  }
+
+  let lod = null;
+  let lodActive = false;
+  const lodPos = new THREE.Vector3();
+  if (!procedural && options.lod !== false && cfg.lod1) {
+    loadVehicleGltf(world, cfg.lod1, null).then((g) => {
+      if (!g || !g.scene || disposed) {
+        return;
+      }
+      lod = buildLod(g.scene, owned);
+      lod.object.visible = false;
+      root.add(lod.object);
+      lod.setLivery(currentLivery);
+    });
+  }
+  let currentLivery = DEFAULT_LIVERY;
+
   const lampState = { head: false, tail: false, brake: false, left: false, right: false, reverse: false, cabin: false };
   const lampApplied = { head: -1, tail: -1, brake: -1, left: -1, right: -1, reverse: -1, cabin: -1 };
   const tmpQ = new THREE.Quaternion();
   const halfWheelbase = spec.wheelbase / 2;
   let lastDoor = -1;
   let lastDoorMask = -1;
+  let disposed = false;
+  let wiperOn = false;
+  let wiperT = 0;
+  let beadAngle = 0;
+  let beadVel = 0;
 
   function setLevel(group, level) {
     if (lampApplied[group] === level) {
@@ -939,13 +1683,6 @@ export async function createBusModel(world, kind, spec) {
     setLevel('cabin', lampState.cabin ? LAMP_LEVEL.cabinOn : LAMP_LEVEL.cabinOff);
     if (headlight) {
       headlight.intensity = lampState.head ? HEADLIGHT_CANDELA : 0;
-    }
-  }
-
-  function redrawDisplays() {
-    for (const led of displays) {
-      composeLed(led, scratch, destination.ref, destination.pages, led.page, led.layout);
-      led.draw();
     }
   }
 
@@ -992,13 +1729,13 @@ export async function createBusModel(world, kind, spec) {
     let right = 0;
     if (Math.abs(delta) > 1e-4) {
       const radius = spec.wheelbase / Math.tan(Math.abs(delta));
-      const inner = Math.atan(spec.wheelbase / Math.max(0.5, radius - spec.trackFront / 2));
+      const innerA = Math.atan(spec.wheelbase / Math.max(0.5, radius - spec.trackFront / 2));
       const outer = Math.atan(spec.wheelbase / (radius + spec.trackFront / 2));
       if (delta > 0) {
-        right = inner;
+        right = innerA;
         left = outer;
       } else {
-        left = -inner;
+        left = -innerA;
         right = -outer;
       }
     }
@@ -1013,6 +1750,11 @@ export async function createBusModel(world, kind, spec) {
     }
     if (wheels[3]) {
       wheels[3].rotation.x = spin;
+    }
+    if (trailer) {
+      for (let i = 0; i < trailer.wheels.length; i++) {
+        trailer.wheels[i].rotation.x = spin;
+      }
     }
   }
 
@@ -1036,6 +1778,92 @@ export async function createBusModel(world, kind, spec) {
     }
   }
 
+  function updateTrailer(s) {
+    if (!trailer) {
+      return;
+    }
+    const a = Number.isFinite(s.articulation) ? s.articulation : 0;
+    trailer.root.rotation.set(Number.isFinite(s.trailerPitch) ? s.trailerPitch : 0, -a, Number.isFinite(s.trailerRoll) ? s.trailerRoll : 0, 'YXZ');
+    trailer.pivot.rotation.set(s.bodyPitch * 0.4, 0, (Number.isFinite(s.trailerBodyRoll) ? s.trailerBodyRoll : s.bodyRoll) - s.kneel * spec.kneelRoll * 0.6);
+    trailer.pivot.position.y = ROLL_CENTRE - s.kneel * spec.kneelDrop * 0.7;
+    if (bellows) {
+      bellows.update(a, trailer.root.rotation.x);
+    }
+  }
+
+  function updateWipers(dt) {
+    if (!wipers) {
+      return;
+    }
+    if (wiperOn || wiperT > 0) {
+      wiperT += dt * WIPER_HZ;
+      if (!wiperOn && wiperT % 1 < dt * WIPER_HZ * 1.5) {
+        wiperT = 0;
+      }
+      const phase = wiperT % 1;
+      const sweep = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+      const e = sweep * sweep * (3 - 2 * sweep);
+      for (let i = 0; i < wipers.arms.length; i++) {
+        wipers.arms[i].rotation.z = 0.12 + e * WIPER_SWEEP;
+      }
+    }
+  }
+
+  function updateBeads(dt, s) {
+    const item = decorItems.beads;
+    if (!item || !item.swing || !item.object.visible) {
+      return;
+    }
+    const h = Math.min(dt, 0.05);
+    const lat = Number.isFinite(s.latAccel) ? s.latAccel : 0;
+    const acc = Number.isFinite(s.accel) ? s.accel : 0;
+    beadVel += h * (-26 * beadAngle - 1.6 * beadVel - lat * 2.2);
+    beadAngle += h * beadVel;
+    item.swing.rotation.z = Math.max(-0.6, Math.min(0.6, beadAngle));
+    item.swing.rotation.x = Math.max(-0.4, Math.min(0.4, acc * 0.04));
+  }
+
+  function updatePoles(s) {
+    for (let i = 0; i < 2; i++) {
+      const p = poleNodes[i];
+      if (!p) {
+        continue;
+      }
+      const yaw = i === 0 ? s.poleYawL : s.poleYawR;
+      const pitch = i === 0 ? s.polePitchL : s.polePitchR;
+      p.rotation.y = poleBase[i].y + (Number.isFinite(yaw) ? yaw : 0);
+      p.rotation.x = poleBase[i].x - (Number.isFinite(pitch) ? pitch : 0);
+    }
+  }
+
+  function updateLod() {
+    if (!lod || !world || !world.camera) {
+      return;
+    }
+    root.getWorldPosition(lodPos);
+    const far = world.camera.position.distanceToSquared(lodPos) > LOD_DISTANCE * LOD_DISTANCE;
+    if (far === lodActive) {
+      return;
+    }
+    lodActive = far;
+    lod.object.visible = far;
+    pivot.visible = !far;
+    for (const w of wheels) {
+      if (w) {
+        w.visible = !far;
+      }
+    }
+    if (trailer) {
+      trailer.pivot.visible = !far;
+      for (const w of trailer.wheels) {
+        w.visible = !far;
+      }
+    }
+    if (bellows) {
+      bellows.mesh.visible = !far;
+    }
+  }
+
   function update(dt, s, doorMask) {
     updateWheels(s);
     if (steering) {
@@ -1043,8 +1871,16 @@ export async function createBusModel(world, kind, spec) {
     }
     pivot.rotation.set(s.bodyPitch - s.kneel * spec.kneelRoll * 0.3, 0, s.bodyRoll - s.kneel * spec.kneelRoll);
     pivot.position.y = ROLL_CENTRE - s.kneel * spec.kneelDrop;
+    updateTrailer(s);
+    if (lod && lodActive && trailer && lod.trailer) {
+      lod.trailer.rotation.copy(trailer.root.rotation);
+    }
     updateDoors(s.doorProgress, doorMask | 0);
     updateDisplays(dt);
+    updateWipers(dt);
+    updateBeads(dt, s);
+    updatePoles(s);
+    updateLod();
     if (dash) {
       const hours = world && world.clock && typeof world.clock.hours === 'number' ? world.clock.hours : 12;
       dash.update(dt, s, hours);
@@ -1052,6 +1888,7 @@ export async function createBusModel(world, kind, spec) {
   }
 
   function dispose() {
+    disposed = true;
     for (const m of owned.materials) {
       m.dispose();
     }
@@ -1071,6 +1908,17 @@ export async function createBusModel(world, kind, spec) {
 
   setLamps(lampState);
   setDestination('', '', '');
+  if (options.livery) {
+    currentLivery = options.livery;
+  }
+  setLivery(currentLivery);
+  setInterior(options.interior || DEFAULT_INTERIOR);
+  setDecorations(options.decorations || []);
+
+  const bodies = [{ inner, z0: 0 }];
+  if (trailer) {
+    bodies.push({ inner: trailer.inner, z0: trailer.hitchZ });
+  }
 
   return {
     object3d: root,
@@ -1086,9 +1934,175 @@ export async function createBusModel(world, kind, spec) {
     setDestination,
     interior,
     inner,
+    bodies,
+    trailer: trailer ? { root: trailer.root, pivot: trailer.pivot, inner: trailer.inner, hitchZ: trailer.hitchZ } : null,
+    articulated: art,
+    driverSeat: seatOrigin,
     steering: steering ? { node: steering, baseY: steeringBaseY } : null,
+    hasWipers: !!wipers,
+    hasPoles: !!poleNodes[0],
     setPassengers() {},
+    setLivery(colors) {
+      currentLivery = colors || DEFAULT_LIVERY;
+      setLivery(currentLivery);
+    },
+    setInterior,
+    setDecorations,
+    setWipers(on) {
+      wiperOn = !!on;
+    },
+    collectMaterials() {
+      return collectMaterials(root);
+    },
     update,
     dispose
   };
+}
+
+function isInside(o, ancestor) {
+  let p = o;
+  while (p) {
+    if (p === ancestor) {
+      return true;
+    }
+    p = p.parent;
+  }
+  return false;
+}
+
+function buildLod(scene, owned) {
+  const object = scene.clone(true);
+  object.name = 'lod1';
+  const paints = [];
+  const cache = new Map();
+  let trailerNode = null;
+  object.traverse((o) => {
+    if (o.name === 'trailer') {
+      trailerNode = o;
+      o.rotation.order = 'YXZ';
+    }
+    if (o.isMesh && o.material && !Array.isArray(o.material)) {
+      let m = cache.get(o.material);
+      if (!m) {
+        m = o.material.clone();
+        cache.set(o.material, m);
+        owned.materials.push(m);
+        if (m.name === 'Paint' || m.name === 'Accent') {
+          paints.push(m);
+        }
+        if (m.name === 'Lights') {
+          m.emissiveIntensity = 0.2;
+        }
+      }
+      o.material = m;
+      o.castShadow = m.name !== 'Glass';
+      o.receiveShadow = false;
+    }
+  });
+  return {
+    object,
+    trailer: trailerNode,
+    setLivery(c) {
+      for (const m of paints) {
+        const hex = m.name === 'Paint' ? c.paint : c.accent;
+        if (hex && m.color) {
+          m.color.set(hex);
+        }
+      }
+    }
+  };
+}
+
+function createBellows(art, material, owned) {
+  const profile = [];
+  const half = art.halfWidth - 0.02;
+  const r = 0.3;
+  const z0 = 0.3;
+  const z1 = 2.9;
+  profile.push([half, z0]);
+  const arc = 5;
+  for (let i = 0; i <= arc; i++) {
+    const a = (i / arc) * (Math.PI / 2);
+    profile.push([half - r + r * Math.cos(a), z1 - r + r * Math.sin(a)]);
+  }
+  for (let i = 0; i <= arc; i++) {
+    const a = Math.PI / 2 + (i / arc) * (Math.PI / 2);
+    profile.push([-half + r + r * Math.cos(a), z1 - r + r * Math.sin(a)]);
+  }
+  profile.push([-half, z0]);
+  const pn = profile.length;
+  const pnx = new Float32Array(pn);
+  const pny = new Float32Array(pn);
+  for (let i = 0; i < pn; i++) {
+    const a = profile[Math.max(0, i - 1)];
+    const b = profile[Math.min(pn - 1, i + 1)];
+    const tx = b[0] - a[0];
+    const ty = b[1] - a[1];
+    const len = Math.hypot(tx, ty) || 1;
+    pnx[i] = ty / len;
+    pny[i] = -tx / len;
+  }
+  const rings = 15;
+  const count = rings * pn;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const indices = [];
+  for (let k = 0; k < rings - 1; k++) {
+    for (let i = 0; i < pn - 1; i++) {
+      const a = k * pn + i;
+      const b = a + 1;
+      const c = a + pn;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setIndex(indices);
+  owned.geometries.push(geometry);
+  const mat = material.clone();
+  mat.side = THREE.DoubleSide;
+  owned.materials.push(mat);
+  const mesh = new THREE.Mesh(geometry, mat);
+  mesh.name = 'bellows_dynamic';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  const hz = art.hitchZ;
+  const dFront = art.frontEnd - hz + 0.02;
+  const dRear = art.trailerFront - hz - 0.02;
+  let lastA = NaN;
+  let lastP = NaN;
+  function update(angle, pitch) {
+    if (Math.abs(angle - lastA) < 0.0015 && Math.abs(pitch - lastP) < 0.0015) {
+      return;
+    }
+    lastA = angle;
+    lastP = pitch;
+    for (let k = 0; k < rings; k++) {
+      const t = k / (rings - 1);
+      const yaw = -angle * t;
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      const d = dFront + (dRear - dFront) * t;
+      const bulge = k % 2 === 1 ? 0.045 : 0;
+      const lift = -pitch * t * d;
+      for (let i = 0; i < pn; i++) {
+        const px = profile[i][0] + pnx[i] * bulge;
+        const py = profile[i][1] + pny[i] * bulge;
+        const o = (k * pn + i) * 3;
+        position[o] = px * cy + d * sy;
+        position[o + 1] = py + lift;
+        position[o + 2] = hz - px * sy + d * cy;
+        normal[o] = pnx[i] * cy;
+        normal[o + 1] = pny[i];
+        normal[o + 2] = -pnx[i] * sy;
+      }
+    }
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.normal.needsUpdate = true;
+  }
+  update(0, 0);
+  return { mesh, update };
 }

@@ -4,20 +4,22 @@ import { roadStyle, carriageWidth } from '../roads.js';
 import { t, formatAmd, routeEnds, routeMode, stopNameEn, getLang, line, lineCount, PLACES } from './i18n.js';
 import { createDialogue, NOOP_CABIN, shortName } from './dialogue.js';
 import { toLocal } from '../geo.js';
+import { TIP_AMD } from './economy.js';
 
 export const FARE_AMD = 150;
 export const FINES = {
-  redLight: 25000,
-  speeding: 20000,
-  speedingHigh: 25000,
-  collision: 30000,
-  doorsOpen: 10000,
-  skippedStop: 5000,
-  stopSign: 15000,
-  offRoute: 15000,
-  pedestrian: 20000,
-  giveWay: 15000
+  redLight: 8000,
+  speeding: 5000,
+  speedingHigh: 8000,
+  collision: 10000,
+  doorsOpen: 3000,
+  skippedStop: 2000,
+  stopSign: 5000,
+  offRoute: 5000,
+  pedestrian: 6000,
+  giveWay: 5000
 };
+export const FAIRNESS = { cleanForgive: 180, forgiveMax: 5000, climateGrace: 25, pedReact: 1, giveWayBusSpeed: 2 };
 export const TIMETABLE = { speed: 18 / 3.6, dwell: 25 };
 export const PUNCTUALITY = { early: -60, late: 120 };
 export const ZONE_HALF = 8;
@@ -108,6 +110,15 @@ const ASK_HEAD = 1.72;
 const VIA_MIN = 120;
 const ANCHOR_RADIUS = 320;
 const OPEN_DOOR_WAIT = 6;
+const PERFECT_ALIGN = 3.2;
+const PERFECT_LATERAL = 1.4;
+const PERFECT_DECEL = 2.3;
+const PERFECT_DOORS = 5;
+const APPROACH_WINDOW = 70;
+const CLIMATE_HINT = 4;
+const CLIMATE_HINT_REPEAT = 75;
+const PED_SEEN_AHEAD = 16;
+const WEATHER_PERIOD = 1;
 
 const PENDING = 0;
 const SERVING = 1;
@@ -354,7 +365,10 @@ export function scoreTrip({ okStops, totalStops, punctuality, comfort, violation
   const served = totalStops > 0 ? (100 * okStops) / totalStops : 100;
   let penalty = Number.isFinite(service) ? Math.max(0, service) : 0;
   for (const v of violations) {
-    penalty += VIOLATION_SCORE[v.kind] || 5;
+    if (v.forgiven) {
+      continue;
+    }
+    penalty += (VIOLATION_SCORE[v.kind] || 5) * (v.warning ? 0.5 : 1);
   }
   const share = result === 'failed' ? served / 100 : 1;
   const score = Math.round(clamp(0.4 * served + (0.3 * punctuality + 0.3 * comfort) * share - penalty, 0, 100));
@@ -602,6 +616,8 @@ export function createSession(world, options = {}) {
     throw new Error('createSession needs a route with a path');
   }
   const { bus, crowd, net, traffic, hud, audio } = options;
+  const career = options.career && typeof options.career.emit === 'function' ? options.career : null;
+  const demandScale = Number.isFinite(options.demandScale) && options.demandScale > 0 ? options.demandScale : 1;
   const geom = buildRouteGeometry(route);
   const ends = routeEnds(route);
   const info = routeRoadInfo(world && world.city, geom);
@@ -654,7 +670,8 @@ export function createSession(world, options = {}) {
     delta: null,
     rating: '',
     boarded: 0,
-    alighted: 0
+    alighted: 0,
+    perfect: false
   }));
 
   const pathY = new Float32Array(geom.n);
@@ -740,6 +757,14 @@ export function createSession(world, options = {}) {
     signal: null,
     asker: null,
     serviceErrors: 0,
+    warnings: 0,
+    forgiven: 0,
+    perfectStops: 0,
+    cleanTime: 0,
+    weatherCredit: 0,
+    weatherSpeed: 1,
+    routeDistance: 0,
+    climateHint: '',
     records
   };
 
@@ -835,6 +860,17 @@ export function createSession(world, options = {}) {
   let prevDoorTarget = false;
   let askCount = 0;
   let askRefresh = 0;
+  const warned = Object.create(null);
+  const stopDoneSent = new Uint8Array(stopCount);
+  const pedSeen = new Map();
+  let pedSweep = 0;
+  let approachPeak = 0;
+  let stillSince = -1;
+  let climateTimer = 0;
+  let climateHintCooldown = 0;
+  let weatherTimer = WEATHER_PERIOD;
+  let maxProgress = 0;
+  let jumpedDistance = 0;
   const askBuf = [];
   for (let i = 0; i < ASK_BUF; i++) {
     askBuf.push({ x: 0, y: 0, z: 0, id: -1, asker: false });
@@ -844,7 +880,7 @@ export function createSession(world, options = {}) {
   const askerView = { pending: false, kind: '', correctKey: 0, age: 0, options: 0, stop: -1 };
   const followUps = [];
   const events = [];
-  const dialogue = createDialogue(world, { bus, audio, root: hud && hud.root ? hud.root : null, cabin: () => cabinRef() });
+  const dialogue = createDialogue(world, { bus, audio, root: hud && hud.root ? hud.root : null, cabin: () => cabinRef(), onTip: () => emitCareer('tip', { amount: TIP_AMD, worldPos: { x: px, y: py + 2, z: pz } }) });
 
   const group = new THREE.Group();
   group.name = 'transit-guidance';
@@ -1102,20 +1138,103 @@ export function createSession(world, options = {}) {
     }
   }
 
-  function addViolation(kind, amount, detail) {
-    const fine = Number.isFinite(amount) ? amount : FINES[kind] || 0;
-    const record = { kind, fine, time, clock: state.clock, x: px, z: pz, s: progress, stop: state.nextStop, detail: detail || '' };
-    state.violations.push(record);
-    state.fines += fine;
-    state.money = state.earnings - state.fines;
-    if (hud && typeof hud.toast === 'function') {
-      const what = detail ? `${t(`v.${kind}`)} (${detail})` : t(`v.${kind}`);
-      hud.toast(t('toast.fine', { what, amount: formatAmd(fine) }), 'fine');
+  function emitCareer(name, data) {
+    if (career) {
+      try {
+        career.emit(name, data);
+      } catch (error) {
+        console.warn('transit: career event failed', name, error);
+      }
     }
+  }
+
+  function addViolation(kind, amount, detail) {
+    const full = Number.isFinite(amount) ? amount : FINES[kind] || 0;
+    const first = warned[kind] !== 1;
+    warned[kind] = 1;
+    const fine = first ? 0 : full;
+    const record = { kind, fine, full, warning: first, forgiven: false, time, clock: state.clock, x: px, z: pz, s: progress, stop: state.nextStop, detail: detail || '' };
+    state.violations.push(record);
+    state.cleanTime = 0;
+    if (first) {
+      state.warnings++;
+    } else {
+      state.fines += fine;
+    }
+    state.money = state.earnings - state.fines;
+    const what = detail ? `${t(`v.${kind}`)} (${detail})` : t(`v.${kind}`);
+    if (hud && typeof hud.notice === 'function') {
+      hud.notice({
+        kind: first ? 'warning' : 'fine',
+        title: first ? t('toast.warning', { what }) : t('toast.fine', { what, amount: formatAmd(fine) }),
+        rule: t(`rule.${kind}`),
+        tip: first ? `${t(`tip.${kind}`)} ${t('toast.warningNext', { amount: formatAmd(full) })}` : t(`tip.${kind}`)
+      });
+    } else if (hud && typeof hud.toast === 'function') {
+      hud.toast(first ? t('toast.warning', { what }) : t('toast.fine', { what, amount: formatAmd(fine) }), first ? 'warn' : 'fine');
+    }
+    emitCareer(first ? 'warning' : 'fine', first ? { reason: kind, detail: detail || '', amount: 0, next: full } : { reason: kind, amount: fine, detail: detail || '' });
     if (typeof options.onViolation === 'function') {
       options.onViolation(record);
     }
     return record;
+  }
+
+  function forgiveOne() {
+    for (let i = state.violations.length - 1; i >= 0; i--) {
+      const v = state.violations[i];
+      if (v.fine > 0 && !v.forgiven) {
+        if (v.fine > FAIRNESS.forgiveMax) {
+          return false;
+        }
+        v.forgiven = true;
+        state.fines = Math.max(0, state.fines - v.fine);
+        state.forgiven += v.fine;
+        state.money = state.earnings - state.fines;
+        if (hud && typeof hud.notice === 'function') {
+          hud.notice({ kind: 'forgive', title: t('toast.forgiven', { amount: formatAmd(v.fine) }), rule: t(`v.${v.kind}`), tip: t('toast.forgivenTip') });
+        } else {
+          toast('toast.forgiven', { amount: formatAmd(v.fine) }, 'good');
+        }
+        emitCareer('forgive', { reason: v.kind, amount: v.fine });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stopWorldPos() {
+    return { x: px, y: py + 2.4, z: pz };
+  }
+
+  function sendStopDone(i) {
+    if (i < 0 || i >= stopCount || stopDoneSent[i]) {
+      return;
+    }
+    stopDoneSent[i] = 1;
+    const rec = records[i];
+    if (rec.perfect) {
+      state.perfectStops++;
+    }
+    emitCareer('stopDone', { index: i, perfect: rec.perfect === true, onTime: i === 0 || rec.rating === 'onTime' || rec.rating === '', boarded: rec.boarded, alighted: rec.alighted, terminus: i === last, worldPos: stopWorldPos() });
+  }
+
+  function judgeStop(i) {
+    if (i === 0) {
+      return false;
+    }
+    const doors = doorPositions();
+    let sum = 0;
+    for (let k = 0; k < doors.length; k++) {
+      projectOnPath(geom, doors[k].x, doors[k].z, stopS[i] - 40, stopS[i] + 40, doorProj);
+      sum += doorProj.s;
+    }
+    const mid = doors.length > 0 ? sum / doors.length : progress;
+    const aligned = Math.abs(mid - stopS[i]) < PERFECT_ALIGN;
+    const kerb = Math.abs(state.lateral - zoneOffset[i]) < PERFECT_LATERAL;
+    const smooth = approachPeak < PERFECT_DECEL;
+    const prompt = stillSince < 0 || time - stillSince <= PERFECT_DOORS;
+    return aligned && kerb && smooth && prompt;
   }
 
   function assignDestination(from) {
@@ -1137,7 +1256,7 @@ export function createSession(world, options = {}) {
       return;
     }
     const roll = rng();
-    let n = Math.floor(demand * (1 + rng() * 8));
+    let n = Math.floor(demand * demandScale * (1 + rng() * 8));
     if (roll < 0.12 / Math.max(0.3, demand)) {
       n = 0;
     }
@@ -1213,7 +1332,12 @@ export function createSession(world, options = {}) {
     alightAt[Math.min(j, last)] += n;
   }
 
-  function recordPunctuality(i, delta) {
+  function fairDelta(delta) {
+    return delta > 0 ? Math.max(0, delta - state.weatherCredit) : delta;
+  }
+
+  function recordPunctuality(i, rawDelta) {
+    const delta = fairDelta(rawDelta);
     const rec = records[i];
     rec.delta = delta;
     rec.rating = rateDelta(delta);
@@ -1252,6 +1376,7 @@ export function createSession(world, options = {}) {
     if (i > 0) {
       recordPunctuality(i, time - timetable.arr[i]);
     }
+    records[i].perfect = judgeStop(i);
     let alight = Math.min(state.onBoard, alightAt[i]);
     if (i === last) {
       alight = state.onBoard;
@@ -1301,7 +1426,10 @@ export function createSession(world, options = {}) {
     state.money = state.earnings - state.fines;
     assignDestination(i);
     setPassengers();
-    if (audio && typeof audio.tick === 'function') {
+    if (career) {
+      const d = doorPositions()[0];
+      emitCareer('fare', { amount: FARE_AMD, stop: i, worldPos: { x: d ? d.x : px, y: py + 1.9, z: d ? d.z : pz } });
+    } else if (audio && typeof audio.tick === 'function') {
       audio.tick();
     }
   }
@@ -1467,6 +1595,9 @@ export function createSession(world, options = {}) {
     }
     serviceStop = -1;
     exchangePhase = '';
+    sendStopDone(i);
+    approachPeak = 0;
+    stillSince = -1;
     if (asker.active && asker.stop === i) {
       finishAsk(false);
     }
@@ -1499,6 +1630,8 @@ export function createSession(world, options = {}) {
       alightAt[i + 1] += alightAt[i];
     }
     alightAt[i] = 0;
+    approachPeak = 0;
+    stillSince = -1;
     advanceStop(i + 1);
     if (i === last) {
       finish('completed', '');
@@ -1594,6 +1727,10 @@ export function createSession(world, options = {}) {
     }
     if (onPath) {
       progress = proj.s;
+      if (progress > maxProgress) {
+        maxProgress = progress;
+        state.routeDistance = Math.max(0, maxProgress - (stopCount > 0 ? stopS[0] : 0) - jumpedDistance);
+      }
       state.lateral = proj.lateral;
       const align = Math.cos(wrapAngle(ph - proj.heading));
       if (speed > 2 && align < -0.4) {
@@ -1651,7 +1788,22 @@ export function createSession(world, options = {}) {
     const excess = Math.max(0, Math.abs(aSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(latSmooth) - COMFORT_ACCEL) / 2 + Math.max(0, Math.abs(jerkSmooth) - COMFORT_JERK) / 6 + bump;
     const bounded = Number.isFinite(excess) ? Math.min(2, excess) : 0;
     const feels = Number.isFinite(bs.feelsTemp) ? bs.feelsTemp : 24;
-    const climate = state.onBoard > 0 ? Math.max(0, feels - HEAT_FEELS) + Math.max(0, COLD_FEELS - feels) : 0;
+    const discomfort = state.onBoard > 0 && bs.ac !== true ? Math.max(0, feels - HEAT_FEELS) + Math.max(0, COLD_FEELS - feels) : 0;
+    climateHintCooldown = Math.max(0, climateHintCooldown - dt);
+    if (discomfort > 0) {
+      climateTimer += dt;
+      if (climateTimer > CLIMATE_HINT && climateHintCooldown <= 0) {
+        climateHintCooldown = CLIMATE_HINT_REPEAT;
+        state.climateHint = feels < COLD_FEELS ? 'cold' : 'hot';
+        toast(feels < COLD_FEELS ? 'toast.coldHint' : 'toast.hotHint', null, 'warn');
+      }
+    } else {
+      climateTimer = Math.max(0, climateTimer - dt * 2);
+      if (climateTimer <= 0) {
+        state.climateHint = '';
+      }
+    }
+    const climate = climateTimer > FAIRNESS.climateGrace ? discomfort : 0;
     state.comfortNow = Math.min(1, bounded + climate * 0.08);
     comfortPenalty += bounded * dt * COMFORT_RATE * (state.onBoard > 0 ? 1 : 0.4) + climate * dt * CLIMATE_RATE;
     if (bounded < 0.05 && climate <= 0) {
@@ -1659,6 +1811,36 @@ export function createSession(world, options = {}) {
     }
     comfortPenalty = clamp(Number.isFinite(comfortPenalty) ? comfortPenalty : 0, 0, 100);
     state.comfort = Math.round(clamp(100 - comfortPenalty, 0, 100));
+  }
+
+  function trackFairness(dt) {
+    weatherTimer += dt;
+    if (weatherTimer >= WEATHER_PERIOD) {
+      weatherTimer = 0;
+      const w = world && world.weather && typeof world.weather.traffic === 'function' ? world.weather.traffic() : null;
+      const v = w && Number.isFinite(w.speed) ? w.speed : 1;
+      state.weatherSpeed = clamp(v, 0.4, 1);
+    }
+    if (serviceStop < 0 && state.weatherSpeed < 0.999) {
+      state.weatherCredit += dt * (1 - state.weatherSpeed);
+    }
+    const k = state.nextStop;
+    if (k >= 0 && status[k] === PENDING) {
+      const ahead = stopS[k] - progress;
+      if (ahead < APPROACH_WINDOW && ahead > -15) {
+        const a = Math.abs(aSmooth);
+        if (a > approachPeak) {
+          approachPeak = a;
+        }
+      }
+    }
+    if (Math.abs(speed) > 1) {
+      state.cleanTime += dt;
+    }
+    if (state.cleanTime >= FAIRNESS.cleanForgive) {
+      state.cleanTime = 0;
+      forgiveOne();
+    }
   }
 
   function wayName(seg) {
@@ -2366,6 +2548,15 @@ export function createSession(world, options = {}) {
     const count = Math.min(pedBuf.length, crowd.obstacles(px + fx * frontOffset, pz + fz * frontOffset, busLength + PED_AHEAD * 0.5, pedBuf) | 0);
     let hit = false;
     let blocked = -1;
+    pedSweep += PED_PERIOD;
+    if (pedSweep > 5) {
+      pedSweep = 0;
+      for (const [key, seen] of pedSeen) {
+        if (time - seen > 20) {
+          pedSeen.delete(key);
+        }
+      }
+    }
     for (let i = 0; i < count; i++) {
       const o = pedBuf[i];
       if (!o) {
@@ -2381,9 +2572,12 @@ export function createSession(world, options = {}) {
         }
         continue;
       }
-      if (yielding && blocked < 0 && o.crossing >= 0 && Math.abs(dx * -fz + dz * fx - bend * lon * lon) < pathW) {
+      if (o.crossing >= 0 && Math.abs(dx * -fz + dz * fx - bend * lon * lon) < pathW) {
         const ahead = lon - halfLen;
-        if (ahead >= 0 && ahead <= PED_AHEAD && !otherLayer(o.x, o.z)) {
+        if (ahead >= 0 && ahead <= PED_SEEN_AHEAD && !pedSeen.has(o.crossing)) {
+          pedSeen.set(o.crossing, time);
+        }
+        if (yielding && blocked < 0 && ahead >= 0 && ahead <= PED_AHEAD && time - pedSeen.get(o.crossing) >= FAIRNESS.pedReact && !otherLayer(o.x, o.z)) {
           blocked = o.crossing;
         }
       }
@@ -2478,6 +2672,10 @@ export function createSession(world, options = {}) {
     if (!gwConn || gwFined) {
       return;
     }
+    if (speed < FAIRNESS.giveWayBusSpeed) {
+      gw.timer = 0;
+      return;
+    }
     if (time - gw.seen > 0.5) {
       gwConn = null;
       return;
@@ -2553,6 +2751,9 @@ export function createSession(world, options = {}) {
     if (!doorsOpen && prevDoorsOpen && serviceStop >= 0 && !exchangeDone && exchangePhase === 'boarding') {
       toast('toast.stillBoarding', null, 'warn');
     }
+    if (!doorsOpen && prevDoorsOpen && serviceStop >= 0 && exchangeDone) {
+      sendStopDone(serviceStop);
+    }
     const target = bus && bus.state ? bus.state.doorTarget === true : false;
     if (prevDoorTarget && !target && serviceStop >= 0 && !exchangeDone && (exchangePhase === 'boarding' || exchangePhase === 'alighting')) {
       doorPoint(exchangePhase === 'alighting' ? 1 : 0, speakPoint, 1.6);
@@ -2597,6 +2798,13 @@ export function createSession(world, options = {}) {
       const code = zoneCheck(k);
       state.zone = code;
       const stationary = Math.abs(speed) < STOP_SPEED;
+      if (code === ZONE_OK && stationary && !doorsOpen) {
+        if (stillSince < 0) {
+          stillSince = time;
+        }
+      } else if (!stationary) {
+        stillSince = -1;
+      }
       if (code === ZONE_OK && stationary && !doorsOpen && alightAt[k] > 0) {
         openDoorTimer += dt;
         if (openDoorTimer > OPEN_DOOR_WAIT && speak('openDoor', { force: true })) {
@@ -2683,7 +2891,7 @@ export function createSession(world, options = {}) {
           sched = timetable.arr[0];
         }
       }
-      state.scheduleDelta = time - sched;
+      state.scheduleDelta = fairDelta(time - sched);
       state.delayStatus = rateDelta(state.scheduleDelta);
     } else {
       state.distanceToNext = 0;
@@ -2745,6 +2953,7 @@ export function createSession(world, options = {}) {
       return;
     }
     trackComfort(step, bs);
+    trackFairness(step);
     laneTimer += step;
     if (laneTimer >= LANE_PERIOD) {
       laneTimer = 0;
@@ -2774,7 +2983,13 @@ export function createSession(world, options = {}) {
         byKind.set(v.kind, entry);
       }
       entry.count++;
-      entry.fines += v.fine;
+      entry.fines += v.forgiven ? 0 : v.fine;
+      if (v.warning) {
+        entry.warnings = (entry.warnings || 0) + 1;
+      }
+      if (v.forgiven) {
+        entry.forgiven = (entry.forgiven || 0) + 1;
+      }
     }
     const result = state.result || 'inProgress';
     const { score, stars } = scoreTrip({
@@ -2813,12 +3028,18 @@ export function createSession(world, options = {}) {
       punctuality: state.punctuality,
       comfort: state.comfort,
       serviceErrors: state.serviceErrors,
+      routeDistance: state.routeDistance,
+      perfectStops: state.perfectStops,
+      warnings: state.warnings,
+      forgiven: state.forgiven,
+      weatherCredit: state.weatherCredit,
+      shift: route.shift || 'full',
       duration: time - skippedTime,
       distance: state.distance,
       startClock: startHour,
       endClock: state.clock,
       violations: Array.from(byKind.values()),
-      events: state.violations.map((v) => ({ kind: v.kind, fine: v.fine, time: v.time, clock: v.clock })),
+      events: state.violations.map((v) => ({ kind: v.kind, fine: v.forgiven ? 0 : v.fine, warning: v.warning, forgiven: v.forgiven, time: v.time, clock: v.clock })),
       stops: records.map((r) => ({
         index: r.index,
         id: r.id,
@@ -2828,6 +3049,7 @@ export function createSession(world, options = {}) {
         scheduled: clockBase + r.scheduled / 3600,
         delta: r.delta,
         rating: r.rating,
+        perfect: r.perfect,
         boarded: r.boarded,
         alighted: r.alighted
       }))
@@ -2887,6 +3109,12 @@ export function createSession(world, options = {}) {
     laneRef = null;
     gwConn = null;
     const clockNow = state.clock;
+    if (stopS[target] > maxProgress) {
+      jumpedDistance += stopS[target] - Math.max(maxProgress, stopCount > 0 ? stopS[0] : 0);
+      maxProgress = stopS[target];
+    }
+    approachPeak = 0;
+    stillSince = -1;
     skippedTime += timetable.arr[target] - time;
     time = timetable.arr[target];
     state.time = time;

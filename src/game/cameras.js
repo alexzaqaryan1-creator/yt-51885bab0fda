@@ -79,7 +79,15 @@ export function createCameras(world, bus, options = {}) {
   const dom = world.renderer && world.renderer.domElement ? world.renderer.domElement : null;
   const doc = typeof document !== 'undefined' ? document : null;
   const original = { near: camera.near, fov: camera.fov };
-  const look = { yaw: 0, pitch: CAB_PITCH, yawTarget: 0, pitchTarget: CAB_PITCH, orbitYaw: 0, orbitPitch: 0, distance: CHASE_DISTANCE, topHeight: 70, idle: 0 };
+  const spec = bus.spec || {};
+  const articulated = !!spec.articulated && !!(bus.model && bus.model.trailer);
+  const hitchZ = articulated ? spec.hitchZ : 0;
+  const rearZ = Number.isFinite(spec.bodyRearZ) ? spec.bodyRearZ : 6.35;
+  const rearExtent = rearZ - hitchZ;
+  const vehicleLength = spec.length > 0 ? spec.length : 12;
+  const chaseBase = clamp(rearExtent + CHASE_DISTANCE - 6.35 + (vehicleLength - 12) * 0.3, 11, 26);
+  const rearMount = { y: Number.isFinite(spec.bodyTopY) ? spec.bodyTopY + 0.1 : REAR_MOUNT.y, z: rearExtent - 0.05, pitch: REAR_MOUNT.pitch };
+  const look = { yaw: 0, pitch: CAB_PITCH, yawTarget: 0, pitchTarget: CAB_PITCH, orbitYaw: 0, orbitPitch: 0, distance: chaseBase, topHeight: articulated ? 85 : 70, idle: 0 };
   const cabLook = { yaw: 0, pitch: CAB_PITCH, active: false };
   world.cabLook = cabLook;
   let rearTimer = 0;
@@ -105,8 +113,11 @@ export function createCameras(world, bus, options = {}) {
   let disposed = false;
   let inspect = null;
   const guides = buildGuides();
-  if (bus.object3d) {
-    bus.object3d.add(guides);
+  guides.position.z = rearExtent - 6.35;
+  guides.scale.x = clamp((spec.width || 2.55) / 2.55, 0.7, 1.1);
+  const guideParent = articulated ? bus.model.trailer.root : bus.object3d;
+  if (guideParent) {
+    guideParent.add(guides);
   }
   const inspectEye = new THREE.Vector3();
   const inspectAt = new THREE.Vector3();
@@ -300,17 +311,30 @@ export function createCameras(world, bus, options = {}) {
     doc.addEventListener('pointerlockerror', onLockError);
   }
 
-  const pose = { h: 0, sin: 0, cos: 1, x: 0, y: 0, z: 0 };
+  const pose = { h: 0, sin: 0, cos: 1, x: 0, y: 0, z: 0, fx: 0, fz: 0, fh: 0, rsin: 0, rcos: 1 };
 
   function busPose() {
     const o = bus.object3d;
     const h = -o.rotation.y;
+    pose.fh = h;
+    pose.fx = o.position.x;
+    pose.fz = o.position.z;
     pose.h = h;
-    pose.sin = Math.sin(h);
-    pose.cos = Math.cos(h);
     pose.x = o.position.x;
     pose.y = o.position.y;
     pose.z = o.position.z;
+    pose.rsin = Math.sin(h);
+    pose.rcos = Math.cos(h);
+    if (articulated) {
+      const a = Number.isFinite(bus.state.articulation) ? bus.state.articulation : 0;
+      pose.x = o.position.x - Math.sin(h) * hitchZ;
+      pose.z = o.position.z + Math.cos(h) * hitchZ;
+      pose.h = h + a * 0.6;
+      pose.rsin = Math.sin(h + a);
+      pose.rcos = Math.cos(h + a);
+    }
+    pose.sin = Math.sin(pose.h);
+    pose.cos = Math.cos(pose.h);
     return pose;
   }
 
@@ -358,7 +382,7 @@ export function createCameras(world, bus, options = {}) {
     const sx = Math.sin(angle);
     const cz = Math.cos(angle);
     const dist = look.distance;
-    const height = Math.max(MIN_ABOVE_BUS + 0.6, CHASE_HEIGHT * (dist / CHASE_DISTANCE) + look.orbitPitch * dist);
+    const height = Math.max(MIN_ABOVE_BUS + 0.6, CHASE_HEIGHT * (dist / CHASE_DISTANCE) * (rearMount.y / REAR_MOUNT.y) + look.orbitPitch * dist);
     target.set(pose.x - sx * dist, pose.y + height, pose.z + cz * dist);
     if (snapChase) {
       chasePos.copy(target);
@@ -406,17 +430,18 @@ export function createCameras(world, bus, options = {}) {
         }
       }
     }
-    focus.set(pose.x + pose.sin * 3, pose.y + 2.2, pose.z - pose.cos * 3);
+    const ahead = articulated ? hitchZ + 3 : 3;
+    focus.set(pose.fx + Math.sin(pose.fh) * ahead, pose.y + 2.2 * (rearMount.y / REAR_MOUNT.y), pose.fz - Math.cos(pose.fh) * ahead);
     lookMatrix.lookAt(camera.position, focus, up);
     camera.quaternion.setFromRotationMatrix(lookMatrix);
   }
 
   function updateRear(pose) {
-    const ux = pose.sin;
-    const uz = -pose.cos;
-    camera.position.set(pose.x - ux * REAR_MOUNT.z, pose.y + REAR_MOUNT.y, pose.z - uz * REAR_MOUNT.z);
+    const ux = pose.rsin;
+    const uz = -pose.rcos;
+    camera.position.set(pose.x - ux * rearMount.z, pose.y + rearMount.y, pose.z - uz * rearMount.z);
     const reach = 9;
-    focus.set(camera.position.x - ux * reach, camera.position.y + Math.tan(REAR_MOUNT.pitch) * reach, camera.position.z - uz * reach);
+    focus.set(camera.position.x - ux * reach, camera.position.y + Math.tan(rearMount.pitch) * reach, camera.position.z - uz * reach);
     lookMatrix.lookAt(camera.position, focus, up);
     camera.quaternion.setFromRotationMatrix(lookMatrix);
   }

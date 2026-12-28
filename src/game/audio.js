@@ -1,5 +1,14 @@
 const CYLINDERS = 6;
 const HARMONICS = 64;
+const SFX_LEVEL = 0.9;
+const PROFILES = {
+  diesel: { cylinders: 6, idle: 600, span: 1700, body: 260, bodyRpm: 900, bodyLoad: 1400, level: 1, sub: 1, roar: 1, turbo: 1, clatter: 1, electric: false, door: 'pneumatic' },
+  diesel_small: { cylinders: 4, idle: 750, span: 3000, body: 420, bodyRpm: 1300, bodyLoad: 1600, level: 0.72, sub: 0.55, roar: 0.7, turbo: 1.25, clatter: 1.35, electric: false, door: 'slide' },
+  diesel_mid: { cylinders: 6, idle: 600, span: 1900, body: 320, bodyRpm: 1000, bodyLoad: 1450, level: 0.88, sub: 0.85, roar: 0.9, turbo: 1.1, clatter: 1.1, electric: false, door: 'pneumatic' },
+  diesel_low: { cylinders: 6, idle: 560, span: 1650, body: 200, bodyRpm: 700, bodyLoad: 1100, level: 1.12, sub: 1.35, roar: 1.25, turbo: 0.85, clatter: 0.85, electric: false, door: 'pneumatic' },
+  electric: { cylinders: 6, idle: 0, span: 4000, body: 300, bodyRpm: 600, bodyLoad: 800, level: 0, sub: 0, roar: 0, turbo: 0, clatter: 0, electric: true, door: 'pneumatic' }
+};
+const SFX_NAMES = ['coin', 'cash_tick', 'cash_total', 'levelup', 'unlock', 'perfect_stop', 'mission_done', 'achievement', 'purchase', 'warning', 'ui_click', 'ui_hover', 'door_open', 'door_close', 'kneel', 'ticket_beep', 'dewire', 'rewire', 'contactor'];
 const MASTER_LEVEL = 0.8;
 const SMOOTH = 0.05;
 const HISS_GAP = 2.5;
@@ -11,13 +20,13 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function engineWave(ctx, harsh) {
+function engineWave(ctx, harsh, cylinders = CYLINDERS) {
   const real = new Float32Array(HARMONICS + 1);
   const imag = new Float32Array(HARMONICS + 1);
   for (let n = 1; n <= HARMONICS; n++) {
-    const order = n / CYLINDERS;
-    const main = n % CYLINDERS === 0 ? 1 / Math.pow(order, harsh ? 0.55 : 0.95) : 0;
-    const half = n % (CYLINDERS / 2) === 0 ? (harsh ? 0.25 : 0.15) / order : 0;
+    const order = n / cylinders;
+    const main = n % cylinders === 0 ? 1 / Math.pow(order, harsh ? 0.55 : 0.95) : 0;
+    const half = n % (cylinders / 2) === 0 ? (harsh ? 0.25 : 0.15) / order : 0;
     const uneven = (harsh ? 0.16 : 0.09) / Math.pow(n, harsh ? 0.5 : 0.8);
     const formant = harsh ? 0.3 * Math.exp(-Math.pow((n - 30) / 9, 2)) : 0.1 * Math.exp(-Math.pow((n - 16) / 6, 2));
     const amp = main + half + uneven + formant;
@@ -63,6 +72,9 @@ export function createAudio(options = {}) {
   let muted = !!options.muted;
   let view = 'chase';
   let disposed = false;
+  let profileName = 'diesel';
+  let profile = PROFILES.diesel;
+  let engineOn = false;
   const last = {
     door: null,
     doorAt: -10,
@@ -82,7 +94,14 @@ export function createAudio(options = {}) {
     ac: null,
     windows: null,
     voiceAt: -10,
-    started: false
+    started: false,
+    kneel: 0,
+    passengers: -1,
+    beepAt: -10,
+    drive: 0,
+    dewired: null,
+    wavesFor: 6,
+    sfxAt: {}
   };
 
   function now() {
@@ -204,13 +223,13 @@ export function createAudio(options = {}) {
 
     const ambSrc = loopNoise(brown);
     const ambFilter = filter('lowpass', 380, 0.5);
-    const ambGain = gain(0.05);
+    const ambGain = gain(0);
     ambSrc.connect(ambFilter);
     ambFilter.connect(ambGain);
     ambGain.connect(master);
     const hum = loopNoise(white);
     const humFilter = filter('bandpass', 1400, 0.4);
-    const humGain = gain(0.006);
+    const humGain = gain(0);
     hum.connect(humFilter);
     humFilter.connect(humGain);
     humGain.connect(master);
@@ -293,7 +312,31 @@ export function createAudio(options = {}) {
     voiceBus.connect(voiceTone);
     voiceTone.connect(master);
 
-    const oscillators = [idleOsc, loadOsc, sub, clatterLfo, turbo, hornA, hornB, beeper, rattleLfo, acDrone];
+    const whineA = ctx.createOscillator();
+    whineA.type = 'sine';
+    const whineB = ctx.createOscillator();
+    whineB.type = 'triangle';
+    const whineMix = gain(0);
+    const whineBGain = gain(0.35);
+    const whineTone = filter('bandpass', 900, 0.7);
+    whineA.connect(whineMix);
+    whineB.connect(whineBGain);
+    whineBGain.connect(whineMix);
+    whineMix.connect(whineTone);
+    whineTone.connect(cabMuffle);
+    const inverterSrc = loopNoise(white);
+    const inverterBand = filter('bandpass', 4200, 3);
+    const inverterGain = gain(0);
+    inverterSrc.connect(inverterBand);
+    inverterBand.connect(inverterGain);
+    inverterGain.connect(cabMuffle);
+
+    const sfxBus = gain(SFX_LEVEL);
+    const sfxTone = filter('lowpass', 7000, 0.5);
+    sfxBus.connect(sfxTone);
+    sfxTone.connect(comp);
+
+    const oscillators = [idleOsc, loadOsc, sub, clatterLfo, turbo, hornA, hornB, beeper, rattleLfo, acDrone, whineA, whineB];
     for (const o of oscillators) {
       o.start();
     }
@@ -341,7 +384,14 @@ export function createAudio(options = {}) {
       streetGain,
       streetBand,
       voiceBus,
-      sources: [clatterSrc, roarSrc, rollSrc, windSrc, retarderSrc, ambSrc, hum, rumbleSrc, rattleSrc, acSrc, acHissSrc, streetSrc, ...oscillators]
+      whineA,
+      whineB,
+      whineMix,
+      whineTone,
+      inverterGain,
+      inverterBand,
+      sfxBus,
+      sources: [clatterSrc, roarSrc, rollSrc, windSrc, retarderSrc, ambSrc, hum, rumbleSrc, rattleSrc, acSrc, acHissSrc, streetSrc, inverterSrc, ...oscillators]
     };
   }
 
@@ -382,7 +432,7 @@ export function createAudio(options = {}) {
     const g = gain(0);
     src.connect(f);
     f.connect(g);
-    g.connect(options.muffled ? nodes.cabMuffle : nodes.master);
+    g.connect(options.out || (options.muffled ? nodes.cabMuffle : nodes.master));
     const peak = options.level || 0.2;
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(peak, t0 + (options.attack || 0.005));
@@ -410,7 +460,7 @@ export function createAudio(options = {}) {
     }
     const g = gain(0);
     o.connect(g);
-    g.connect(nodes.master);
+    g.connect(options.out || nodes.master);
     const peak = options.level || 0.1;
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(peak, t0 + (options.attack || 0.004));
@@ -451,6 +501,10 @@ export function createAudio(options = {}) {
     }
     last.door = !!open;
     last.doorAt = t;
+    if (profile.door === 'slide') {
+      slideDoor(open, null);
+      return;
+    }
     if (open) {
       tone({ frequency: 1318, level: 0.08, decay: 0.9 });
       tone({ frequency: 1046, level: 0.08, decay: 1.1, delay: 0.32 });
@@ -463,6 +517,185 @@ export function createAudio(options = {}) {
       burst({ type: 'bandpass', frequency: 1500, q: 0.6, level: 0.14, attack: 0.02, hold: 0.6, decay: 0.9, delay: 0.5 });
       thunk(2.4);
     }
+  }
+
+  function slideDoor(open, out) {
+    burst({ type: 'bandpass', frequency: open ? 420 : 520, sweepTo: open ? 260 : 700, q: 0.9, level: 0.09, attack: 0.03, hold: 0.55, decay: 0.25, brown: true, out });
+    burst({ type: 'bandpass', frequency: 1900, q: 2.5, level: 0.025, attack: 0.05, hold: 0.45, decay: 0.2, out });
+    if (open) {
+      burst({ type: 'bandpass', frequency: 2600, q: 3, level: 0.07, attack: 0.001, decay: 0.04, out });
+      tone({ frequency: 160, sweepTo: 80, level: 0.12, attack: 0.002, decay: 0.12, duration: 0.1, delay: 0.75, out });
+    } else {
+      tone({ frequency: 140, sweepTo: 55, level: 0.2, attack: 0.002, decay: 0.16, duration: 0.12, delay: 0.72, out });
+      burst({ type: 'lowpass', frequency: 700, level: 0.1, attack: 0.002, decay: 0.08, delay: 0.72, brown: true, out });
+      burst({ type: 'bandpass', frequency: 3000, q: 3, level: 0.05, attack: 0.001, decay: 0.03, delay: 0.76, out });
+    }
+  }
+
+  function pneumatic(open, out) {
+    burst({ type: 'highpass', frequency: 2400, q: 0.5, level: 0.11, attack: 0.008, hold: 0.12, decay: 0.45, out });
+    burst({ type: 'bandpass', frequency: open ? 1500 : 1300, q: 0.6, level: 0.09, attack: 0.02, hold: 0.35, decay: 0.6, delay: 0.05, out });
+    tone({ frequency: open ? 110 : 130, sweepTo: 42, level: open ? 0.16 : 0.22, attack: 0.003, decay: 0.2, duration: 0.15, delay: open ? 0.75 : 0.9, out });
+    burst({ type: 'lowpass', frequency: 500, level: 0.08, attack: 0.002, decay: 0.09, delay: open ? 0.75 : 0.9, brown: true, out });
+  }
+
+  function kneelSound(down, out) {
+    if (down) {
+      burst({ type: 'lowpass', frequency: 2600, sweepTo: 700, q: 0.6, level: 0.08, attack: 0.05, hold: 0.6, decay: 0.9, out });
+      burst({ type: 'highpass', frequency: 3500, q: 0.5, level: 0.03, attack: 0.05, hold: 0.4, decay: 0.6, out });
+    } else {
+      burst({ type: 'bandpass', frequency: 300, sweepTo: 520, q: 1.2, level: 0.05, attack: 0.15, hold: 0.7, decay: 0.4, brown: true, out });
+      tone({ frequency: 95, level: 0.03, attack: 0.1, hold: 0.6, decay: 0.3, out });
+    }
+  }
+
+  function validatorBeep(out) {
+    tone({ frequency: 1760, wave: 'triangle', level: 0.05, attack: 0.004, hold: 0.07, decay: 0.05, out });
+    tone({ frequency: 2349, wave: 'sine', level: 0.03, attack: 0.004, hold: 0.06, decay: 0.05, delay: 0.11, out });
+  }
+
+  function contactor(level, out) {
+    burst({ type: 'bandpass', frequency: 2100, q: 1.8, level: 0.06 * level, attack: 0.001, decay: 0.025, out });
+    tone({ frequency: 190, sweepTo: 90, level: 0.05 * level, attack: 0.001, decay: 0.06, duration: 0.05, out });
+    burst({ type: 'bandpass', frequency: 4300, q: 2.5, level: 0.03 * level, attack: 0.001, decay: 0.02, delay: 0.035, out });
+  }
+
+  function chord(freqs, opts, out) {
+    for (let i = 0; i < freqs.length; i++) {
+      tone({ frequency: freqs[i], wave: opts.wave || 'sine', level: opts.level, attack: opts.attack || 0.006, hold: opts.hold || 0, decay: opts.decay || 0.5, delay: (opts.delay || 0) + i * (opts.spread || 0), out });
+    }
+  }
+
+  function sfx(name) {
+    if (disposed || !SFX_NAMES.includes(name)) {
+      return false;
+    }
+    if (!ctx || !nodes) {
+      start();
+      if (!ready()) {
+        return false;
+      }
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const t = now();
+    const gap = name === 'ui_hover' ? 0.06 : name === 'cash_tick' ? 0.045 : 0.03;
+    if (t - (last.sfxAt[name] || -10) < gap) {
+      return false;
+    }
+    last.sfxAt[name] = t;
+    const out = nodes.sfxBus;
+    switch (name) {
+      case 'coin':
+        tone({ frequency: 1318.5, wave: 'triangle', level: 0.06, attack: 0.003, decay: 0.12, out });
+        tone({ frequency: 1975.5, wave: 'sine', level: 0.07, attack: 0.003, decay: 0.35, delay: 0.07, out });
+        tone({ frequency: 3951, wave: 'sine', level: 0.012, attack: 0.003, decay: 0.25, delay: 0.07, out });
+        break;
+      case 'cash_tick':
+        tone({ frequency: 2093, wave: 'triangle', level: 0.03, attack: 0.002, decay: 0.05, out });
+        break;
+      case 'cash_total':
+        chord([523.25, 659.25, 783.99, 1046.5], { wave: 'triangle', level: 0.05, decay: 0.3, spread: 0.07 }, out);
+        chord([1046.5, 1318.5, 1568], { level: 0.03, delay: 0.3, hold: 0.15, decay: 0.9 }, out);
+        break;
+      case 'levelup':
+        chord([392, 523.25, 659.25, 783.99, 1046.5], { wave: 'triangle', level: 0.05, decay: 0.35, spread: 0.085 }, out);
+        chord([1046.5, 1318.5, 1568, 2093], { level: 0.028, delay: 0.43, hold: 0.25, decay: 1.2 }, out);
+        burst({ type: 'highpass', frequency: 6000, level: 0.012, attack: 0.08, hold: 0.2, decay: 0.8, delay: 0.43, out });
+        break;
+      case 'unlock':
+        tone({ frequency: 783.99, wave: 'triangle', level: 0.06, decay: 0.25, out });
+        tone({ frequency: 1174.7, wave: 'triangle', level: 0.06, hold: 0.12, decay: 0.7, delay: 0.12, out });
+        tone({ frequency: 2349.3, level: 0.018, hold: 0.1, decay: 0.6, delay: 0.12, out });
+        burst({ type: 'highpass', frequency: 7000, level: 0.012, attack: 0.03, hold: 0.1, decay: 0.5, delay: 0.12, out });
+        break;
+      case 'perfect_stop':
+        tone({ frequency: 1568, level: 0.06, attack: 0.002, decay: 1.1, out });
+        tone({ frequency: 3136, level: 0.018, attack: 0.002, decay: 0.6, out });
+        tone({ frequency: 2093, level: 0.04, attack: 0.002, decay: 1.0, delay: 0.14, out });
+        break;
+      case 'mission_done':
+        chord([659.25, 830.61, 987.77], { wave: 'triangle', level: 0.05, decay: 0.3, spread: 0.1 }, out);
+        tone({ frequency: 1318.5, level: 0.05, hold: 0.2, decay: 0.9, delay: 0.32, out });
+        tone({ frequency: 1975.5, level: 0.02, hold: 0.2, decay: 0.7, delay: 0.32, out });
+        break;
+      case 'achievement':
+        chord([523.25, 659.25, 783.99], { wave: 'triangle', level: 0.045, hold: 0.1, decay: 0.5 }, out);
+        chord([1046.5, 1318.5, 1568], { level: 0.035, delay: 0.22, hold: 0.3, decay: 1.3, spread: 0.05 }, out);
+        burst({ type: 'highpass', frequency: 6500, level: 0.01, attack: 0.1, hold: 0.3, decay: 0.9, delay: 0.22, out });
+        break;
+      case 'purchase':
+        burst({ type: 'bandpass', frequency: 3200, q: 1.5, level: 0.05, attack: 0.001, decay: 0.06, out });
+        tone({ frequency: 1568, wave: 'triangle', level: 0.05, decay: 0.25, delay: 0.04, out });
+        tone({ frequency: 2093, level: 0.055, hold: 0.05, decay: 0.6, delay: 0.12, out });
+        tone({ frequency: 2637, level: 0.02, hold: 0.05, decay: 0.5, delay: 0.12, out });
+        break;
+      case 'warning':
+        tone({ frequency: 523.25, wave: 'triangle', level: 0.055, hold: 0.08, decay: 0.25, out });
+        tone({ frequency: 392, wave: 'triangle', level: 0.055, hold: 0.1, decay: 0.4, delay: 0.2, out });
+        break;
+      case 'ui_click':
+        tone({ frequency: 1200, level: 0.03, attack: 0.001, decay: 0.035, out });
+        tone({ frequency: 2400, level: 0.008, attack: 0.001, decay: 0.02, out });
+        break;
+      case 'ui_hover':
+        tone({ frequency: 1760, level: 0.01, attack: 0.002, decay: 0.03, out });
+        break;
+      case 'door_open':
+        if (profile.door === 'slide') {
+          slideDoor(true, out);
+        } else {
+          pneumatic(true, out);
+        }
+        break;
+      case 'door_close':
+        if (profile.door === 'slide') {
+          slideDoor(false, out);
+        } else {
+          pneumatic(false, out);
+        }
+        break;
+      case 'kneel':
+        kneelSound(true, out);
+        break;
+      case 'ticket_beep':
+        validatorBeep(out);
+        break;
+      case 'dewire':
+        burst({ type: 'bandpass', frequency: 2800, q: 0.8, level: 0.06, attack: 0.001, decay: 0.12, out });
+        burst({ type: 'highpass', frequency: 5000, level: 0.03, attack: 0.001, hold: 0.05, decay: 0.2, delay: 0.02, out });
+        tone({ frequency: 220, sweepTo: 110, wave: 'triangle', level: 0.06, attack: 0.002, decay: 0.3, duration: 0.25, delay: 0.1, out });
+        tone({ frequency: 90, sweepTo: 45, level: 0.12, attack: 0.002, decay: 0.2, duration: 0.15, delay: 0.55, out });
+        break;
+      case 'rewire':
+        burst({ type: 'bandpass', frequency: 600, sweepTo: 1200, q: 1, level: 0.04, attack: 0.1, hold: 0.6, decay: 0.3, brown: true, out });
+        contactor(1, out);
+        break;
+      case 'contactor':
+        contactor(1, out);
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  function setVehicle(engineName) {
+    profileName = PROFILES[engineName] ? engineName : 'diesel';
+    profile = PROFILES[profileName];
+    engineOn = false;
+    if (ready() && last.wavesFor !== profile.cylinders) {
+      nodes.idleOsc.setPeriodicWave(engineWave(ctx, false, profile.cylinders));
+      nodes.loadOsc.setPeriodicWave(engineWave(ctx, true, profile.cylinders));
+      last.wavesFor = profile.cylinders;
+    }
+    if (ready()) {
+      set(nodes.engineOut.gain, 0, 0.05);
+      set(nodes.whineMix.gain, 0, 0.05);
+      set(nodes.inverterGain.gain, 0, 0.05);
+    }
+    return profileName;
   }
 
   function tick(on = true) {
@@ -607,33 +840,74 @@ export function createAudio(options = {}) {
     view = mode;
   }
 
+  function electricMotor(dt, s) {
+    const cab = view === 'cab';
+    const rpm = clamp(s.rpm || 0, 0, 4500);
+    const load = clamp(s.load === undefined ? s.throttle || 0 : s.load, 0, 1);
+    const regen = clamp(s.regen || 0, 0, 1);
+    const spin = clamp(rpm / 600, 0, 1);
+    const drive = Math.max(load, regen * 0.8);
+    const fA = 140 + rpm * 0.3;
+    set(nodes.whineA.frequency, fA, 0.04);
+    set(nodes.whineB.frequency, fA * 2.02, 0.04);
+    set(nodes.whineTone.frequency, 500 + rpm * 0.35, 0.1);
+    set(nodes.whineMix.gain, spin * (0.012 + 0.05 * drive) * (cab ? 0.8 : 1), 0.06);
+    set(nodes.inverterBand.frequency, 3600 + rpm * 0.25, 0.1);
+    set(nodes.inverterGain.gain, (drive > 0.02 ? 0.006 + 0.012 * drive : 0) * (cab ? 1 : 0.6), 0.05);
+    set(nodes.engineOut.gain, 0, 0.1);
+    set(nodes.clatterGain.gain, 0, 0.1);
+    set(nodes.roarGain.gain, 0, 0.1);
+    set(nodes.turboGain.gain, 0, 0.1);
+    const active = (s.throttle || 0) > 0.03 || regen > 0.05;
+    if (active !== (last.drive > 0)) {
+      contactor(cab ? 0.9 : 0.5, null);
+      last.drive = active ? 1 : 0;
+    }
+    last.throttle = s.throttle || 0;
+  }
+
   function engine(dt, s) {
-    const rpm = clamp(s.rpm || 600, 200, 2600);
+    if (profile.electric) {
+      electricMotor(dt, s);
+      return;
+    }
+    if (last.wavesFor !== profile.cylinders) {
+      nodes.idleOsc.setPeriodicWave(engineWave(ctx, false, profile.cylinders));
+      nodes.loadOsc.setPeriodicWave(engineWave(ctx, true, profile.cylinders));
+      last.wavesFor = profile.cylinders;
+    }
+    if (!engineOn) {
+      engineOn = true;
+      set(nodes.whineMix.gain, 0, 0.05);
+      set(nodes.inverterGain.gain, 0, 0.05);
+    }
+    const P = profile;
+    const rpm = clamp(s.rpm || P.idle, 200, P.idle + P.span + 400);
     const load = clamp(s.load === undefined ? s.throttle || 0 : s.load, 0, 1);
     const cycle = rpm / 120;
-    const firing = rpm / 20;
+    const firing = rpm * P.cylinders / 120;
     nodes.idleOsc.frequency.setTargetAtTime(cycle, ctx.currentTime, 0.03);
     nodes.loadOsc.frequency.setTargetAtTime(cycle, ctx.currentTime, 0.03);
     nodes.sub.frequency.setTargetAtTime(firing, ctx.currentTime, 0.03);
     nodes.clatterLfo.frequency.setTargetAtTime(firing, ctx.currentTime, 0.03);
-    const rpmN = clamp((rpm - 600) / 1700, 0, 1);
+    const rpmN = clamp((rpm - P.idle) / P.span, 0, 1);
     const cab = view === 'cab';
     set(nodes.idleGain.gain, 0.55 * (1 - load * 0.6));
     set(nodes.loadGain.gain, 0.12 + 0.55 * load);
-    set(nodes.subGain.gain, 0.18 + 0.12 * load);
-    set(nodes.engineBody.frequency, 260 + rpmN * 900 + load * 1400);
-    set(nodes.engineOut.gain, (0.16 + 0.1 * rpmN + 0.16 * load) * (cab ? 0.75 : 1));
-    set(nodes.clatterGain.gain, 0.012 + 0.02 * (1 - rpmN) + 0.015 * load);
-    set(nodes.clatterDepth.gain, 0.02 + 0.02 * load);
+    set(nodes.subGain.gain, (0.18 + 0.12 * load) * P.sub);
+    set(nodes.engineBody.frequency, P.body + rpmN * P.bodyRpm + load * P.bodyLoad);
+    set(nodes.engineOut.gain, (0.16 + 0.1 * rpmN + 0.16 * load) * (cab ? 0.75 : 1) * P.level);
+    set(nodes.clatterGain.gain, (0.012 + 0.02 * (1 - rpmN) + 0.015 * load) * P.clatter);
+    set(nodes.clatterDepth.gain, (0.02 + 0.02 * load) * P.clatter);
     set(nodes.clatterBand.frequency, 1700 + rpmN * 1200);
     set(nodes.roarFilter.frequency, 220 + rpmN * 500 + load * 400);
-    set(nodes.roarGain.gain, 0.04 + 0.22 * load * (0.4 + rpmN));
-    const boostTarget = load * clamp((rpm - 900) / 1100, 0, 1);
+    set(nodes.roarGain.gain, (0.04 + 0.22 * load * (0.4 + rpmN)) * P.roar);
+    const boostTarget = load * clamp((rpm - P.idle - 300) / (P.span * 0.65), 0, 1);
     last.boost += (boostTarget - last.boost) * (1 - Math.exp(-dt / (boostTarget > last.boost ? 0.7 : 0.35)));
-    set(nodes.turbo.frequency, 1800 + last.boost * 5200, 0.1);
-    set(nodes.turboGain.gain, 0.004 + last.boost * last.boost * 0.022);
-    if (last.throttle > 0.6 && (s.throttle || 0) < 0.1 && last.boost > 0.45) {
-      burst({ type: 'bandpass', frequency: 3500, q: 0.7, level: 0.06 * last.boost, attack: 0.01, hold: 0.05, decay: 0.35, muffled: true });
+    set(nodes.turbo.frequency, (1800 + last.boost * 5200) * (P.turbo > 1 ? 1.15 : 1), 0.1);
+    set(nodes.turboGain.gain, (0.004 + last.boost * last.boost * 0.022) * P.turbo);
+    if (last.throttle > 0.6 && (s.throttle || 0) < 0.1 && last.boost > 0.45 && P.turbo > 0) {
+      burst({ type: 'bandpass', frequency: 3500, q: 0.7, level: 0.06 * last.boost * Math.min(1, P.turbo), attack: 0.01, hold: 0.05, decay: 0.35, muffled: true });
     }
     last.throttle = s.throttle || 0;
   }
@@ -744,6 +1018,25 @@ export function createAudio(options = {}) {
       bump(s.bumpHitLevel || 0.3, s.bumpHitWheel >= 2);
     }
     last.bumps = bumps;
+    const kneel = s.kneel || 0;
+    if (kneel > 0.02 && last.kneel <= 0.02) {
+      kneelSound(true, null);
+    } else if (kneel < 0.98 && last.kneel >= 0.98) {
+      kneelSound(false, null);
+    }
+    last.kneel = kneel;
+    const pax = Number.isFinite(s.passengers) ? s.passengers : -1;
+    if (pax > last.passengers && last.passengers >= 0 && (s.doorProgress || 0) > 0.5 && t - last.beepAt > 0.3) {
+      last.beepAt = t;
+      validatorBeep(null);
+    }
+    last.passengers = pax;
+    if (typeof s.dewired === 'boolean' && profile.electric) {
+      if (last.dewired !== null && s.dewired !== last.dewired) {
+        sfx(s.dewired ? 'dewire' : 'rewire');
+      }
+      last.dewired = s.dewired;
+    }
   }
 
   function update(dt, busState) {
@@ -791,6 +1084,12 @@ export function createAudio(options = {}) {
     voice,
     setMuted,
     setView,
+    setVehicle,
+    sfx,
+    sfxNames: SFX_NAMES.slice(),
+    get profile() {
+      return profileName;
+    },
     get muted() {
       return muted;
     },

@@ -209,6 +209,12 @@ function renderFrame(app, time) {
   if (view !== 'idle') {
     updateDynamicResolution(app, rawDt);
   }
+  if (view === 'idle' && app.ready && app.world && app.world.showroom && app.world.showroom.active) {
+    app.world.showroom.frame(dt);
+    countFrame(app, rawDt);
+    updateHud(app);
+    return;
+  }
   if (view === 'free') {
     app.controls.update(dt);
   } else if (view === 'idle' && app.ready) {

@@ -39,7 +39,11 @@ const HY = {
     thanks: ['Լավ, իջնում եմ', 'Վերջապես հասանք', 'Հը՛մ, լավ'],
     rough: ['Էս ի՞նչ քշել ա, ամբողջ ճանապարհը ցնցվեցինք', 'Ես էս ավտոբուսով էլ չեմ նստի', 'Բողոք եմ գրելու, իմացեք'],
     late: ['Քսան րոպե կանգառում սպասում էի!', 'Էս ի՞նչ ժամացույցով եք աշխատում', 'Գործից ուշանում եմ, էլի, էս ի՞նչ ա'],
-    smalltalk: ['Գները էլի բարձրացել են…', 'Էս խցանումները վերջ չունեն', 'Առաջ ավելի լավ էր, ասում եմ ձեզ', 'Էս ճանապարհը երբ պիտի վերանորոգեն, չգիտեմ']
+    smalltalk: ['Գները էլի բարձրացել են…', 'Էս խցանումները վերջ չունեն', 'Առաջ ավելի լավ էր, ասում եմ ձեզ', 'Էս ճանապարհը երբ պիտի վերանորոգեն, չգիտեմ'],
+    rain: ['Էս անձրևն էլ էր պակաս', 'Թրջվեցի մինչև ոսկորներս', 'Ամեն անգամ անձրևին ավտոբուսն ուշանում ա'],
+    snow: ['Էլի ձյուն, էլի խցանում', 'Էս սառույցին ո՞վ ա աղ լցնելու', 'Ձմեռը չեմ սիրում, վերջ'],
+    fog: ['Էս մառախուղից ոչինչ չի երևում, կամաց քշեք', 'Մառախուղ ա, մենք էլ՝ ինչպես միշտ, ուշանում ենք'],
+    night: ['Էս ժամին արդեն պետք ա տանը լինեի', 'Գիշերը ավտոբուս չես գտնի, մի հատ էս ա մնացել']
   },
   elderly: {
     greet: ['Բարև, որդի ջան', 'Աստված պահի, տղա ջան', 'Բարի օր, բալա ջան'],
@@ -101,6 +105,10 @@ const EN = {
     rough: ['What kind of driving is this, we were shaken the whole way', 'I\'m never taking this bus again', 'I\'ll be writing a complaint, just so you know'],
     late: ['I waited twenty minutes at that stop!', 'What clock are you working by?', 'I\'m late for work, what is this'],
     smalltalk: ['Prices went up again…', 'These traffic jams never end', 'It was better before, I\'m telling you', 'When will they ever repair this road'],
+    rain: ['As if this rain was all we needed', 'Soaked to the bone', 'Every time it rains the bus is late'],
+    snow: ['Snow again, traffic jams again', 'Who\'s going to salt this ice, I wonder', 'I can\'t stand winter, that\'s all'],
+    fog: ['Can\'t see a thing in this fog, drive slowly', 'Fog, and we\'re late as usual'],
+    night: ['I should have been home by now', 'You won\'t find a bus at night, this is the only one left']
   },
   elderly: {
     greet: ['Hello, son', 'God bless you, young man', 'Good day, dear'],
