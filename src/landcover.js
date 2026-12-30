@@ -1,8 +1,9 @@
 import { CanvasTexture, NoColorSpace, SRGBColorSpace } from 'three';
+import { LITE, releaseCanvas } from './lite.js';
 import { roadStyle, carriageWidth } from './roads.js';
 import { valueNoise } from './textures.js';
 
-const SIZE = 4096;
+const SIZE = LITE ? 2048 : 4096;
 const NOISE_SIZE = 256;
 
 const LANDUSE_COLORS = {
@@ -140,8 +141,8 @@ function drawWaterways(ctx, toCanvas, city, scale) {
   }
 }
 
-const OUTER_SIZE = 2048;
-const CORE_LIGHT_SIZE = 2048;
+const OUTER_SIZE = LITE ? 1024 : 2048;
+const CORE_LIGHT_SIZE = LITE ? 1024 : 2048;
 const CORE_LIGHT_ROADS = {
   motorway: 'rgba(255,255,255,0.95)',
   trunk: 'rgba(255,255,255,0.95)',
@@ -162,7 +163,7 @@ const OUTER_LINE_STYLES = [
 ];
 const OUTER_BASE = 'rgba(158,139,114,0.09)';
 const OUTER_SPREAD = 70;
-const OUTER_LIGHT_SIZE = 2048;
+const OUTER_LIGHT_SIZE = LITE ? 1024 : 2048;
 const OUTER_LIGHT_ROADS = ['rgba(255,255,255,0.95)', 'rgba(255,255,255,0.85)', 'rgba(255,255,255,0.65)', 'rgba(255,255,255,0.4)'];
 const URBAN_GROUND = 'rgba(146,134,116,0.32)';
 const GARDEN_GROUND = 'rgba(62,80,38,0.3)';
@@ -254,6 +255,7 @@ export function createOuterLandcover(parsed, renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  releaseCanvas(texture);
   return { map: texture, lights: createOuterLights(parsed, roads, toCanvas, scale, renderer) };
 }
 
@@ -293,6 +295,7 @@ function createOuterLights(parsed, roads, toCanvas, scale, renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  releaseCanvas(texture);
   return texture;
 }
 
@@ -324,6 +327,7 @@ function createCoreLights(city, core, renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  releaseCanvas(texture);
   return texture;
 }
 
@@ -355,5 +359,6 @@ export function createLandcover(city, core, renderer) {
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  releaseCanvas(texture);
   return texture;
 }

@@ -1,4 +1,5 @@
 import { createRng, hashUnit } from './rng.js';
+import { LITE } from './lite.js';
 
 export const WEAR_ATLAS = {
   grid: 4,
@@ -234,6 +235,9 @@ export function createRoadWear() {
     }
     const total = pts[pts.length - 1].s;
     const wear = wayWear(way);
+    if (LITE) {
+      return 0;
+    }
     markWear(pts, half, wear);
     if (total < END_GAP * 2 + 2) {
       return 0;

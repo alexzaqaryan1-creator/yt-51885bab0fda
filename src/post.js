@@ -1,4 +1,5 @@
 import { DepthTexture, HalfFloatType, Matrix4, ShaderMaterial, Vector2, WebGLRenderTarget } from 'three';
+import { LITE } from './lite.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -222,7 +223,7 @@ export class PostPipeline {
   constructor(renderer, scene, camera) {
     this.renderer = renderer;
     this.stats = { drawCalls: 0, triangles: 0 };
-    this.sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
+    this.sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: LITE ? 2 : 4 });
     this.sceneTarget.depthTexture = new DepthTexture(1, 1);
     this.composer = new EffectComposer(renderer, new WebGLRenderTarget(1, 1, { type: HalfFloatType }));
     this.scenePass = new ScenePass(renderer, scene, camera, this.sceneTarget, this.stats);

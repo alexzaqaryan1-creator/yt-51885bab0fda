@@ -22,9 +22,9 @@ import { createRng } from './rng.js';
 import { createProgress, loadGameData, formatBytes } from './game/loader.js';
 import { createGame } from './game/game.js';
 import { createLife } from './game/life.js';
-import { isTouchDevice } from './game/touch.js';
+import { LITE, shrinkBitmaps } from './lite.js';
 
-const CITY_DRAW_DISTANCE = 4200;
+const CITY_DRAW_DISTANCE = LITE ? 1600 : 4200;
 const CITY_CHUNK_SIZE = 800;
 const MENU_FRAME = 0.5;
 const HUD_PERIOD = 0.5;
@@ -149,7 +149,7 @@ async function buildWorld(renderer, scene, data) {
   const { treeLod, ...vegetationStats } = addVegetation(data.city, terrain, bucket, registry, materials);
   scene.add(treeLod.mesh);
   vegetationStats.lampPools = addLampPools(scene, materials);
-  const graph = buildRoadGraph(data.city.roads, { contains: (x, z) => terrain.core.contains(x, z) });
+  const graph = LITE ? null : buildRoadGraph(data.city.roads, { contains: (x, z) => terrain.core.contains(x, z) });
   const route = buildCruiseRoute(data.city.roads);
   return {
     terrain,
@@ -504,7 +504,7 @@ function releaseArray() {
 function releaseCityArrays(scene) {
   scene.traverse((node) => {
     const parent = node.parent;
-    if (!node.isMesh || node.isInstancedMesh || !parent || !parent.name.startsWith('city|')) {
+    if (!node.isMesh || node.isInstancedMesh || !parent || !/^(city|core|far)\|/.test(parent.name)) {
       return;
     }
     const geometry = node.geometry;
@@ -524,6 +524,9 @@ async function main(saved) {
   setStatus('Բեռնվում են քարտեզի և ռելիեֆի տվյալները…\nLoading map and elevation data');
   const progress = createProgress(setProgress);
   setDataFetcher(progress.fetch);
+  if (LITE) {
+    shrinkBitmaps();
+  }
   const renderer = createRenderer();
   const scene = new Scene();
   const camera = new PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 200000);
@@ -531,7 +534,7 @@ async function main(saved) {
   const totals = progress.totals();
   setProgress(totals.loaded, totals.total);
   const world = await buildWorld(renderer, scene, data);
-  if (isTouchDevice()) {
+  if (LITE) {
     releaseCityArrays(scene);
   }
   setStatus('Գործարկվում է…\nStarting renderer');

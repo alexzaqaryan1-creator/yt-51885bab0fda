@@ -1,4 +1,5 @@
 import { ClampToEdgeWrapping, DataTexture, ImageLoader, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, Texture, UnsignedByteType } from 'three';
+import { LITE, halve } from './lite.js';
 import { createRng, hashUnit, positiveMod } from './rng.js';
 import { WEAR_ATLAS } from './roadwear.js';
 
@@ -102,6 +103,9 @@ function normalFromHeight(height, size, strength) {
 }
 
 function dataTexture(data, size, srgb, anisotropy) {
+  if (LITE && size >= 512) {
+    return dataTexture(halve(data, size), size >> 1, srgb, anisotropy);
+  }
   const texture = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
   texture.wrapS = RepeatWrapping;
   texture.wrapT = RepeatWrapping;

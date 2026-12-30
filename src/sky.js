@@ -1,4 +1,5 @@
 import { Color, DirectionalLight, FloatType, HemisphereLight, MathUtils, PerspectiveCamera, PMREMGenerator, Scene, Vector3, WebGLRenderTarget } from 'three';
+import { LITE } from './lite.js';
 import { Sky } from './vendor/Sky.js';
 import { ORIGIN_LAT, ORIGIN_LON, TIMEZONE_HOURS } from './geo.js';
 import { configureSkyClouds, renderSkyClouds, setCloudLight } from './clouds.js';
@@ -8,8 +9,8 @@ export const DEFAULT_DATE = { year: 2026, month: 7, day: 15 };
 export const DEFAULT_HOUR = 15;
 const REFERENCE_HOUR = 15;
 const SUN_DISTANCE = 900;
-const SHADOW_HALF = 320;
-const SHADOW_MAP_SIZE = 4096;
+const SHADOW_HALF = LITE ? 120 : 320;
+const SHADOW_MAP_SIZE = LITE ? 1024 : 4096;
 const SKY_SCALE = 1000;
 const FOCUS_AHEAD = 150;
 const SHADOW_QUALITY = { low: { half: 120, size: 1024 }, medium: { half: 170, size: 2048 }, high: { half: SHADOW_HALF, size: SHADOW_MAP_SIZE } };
@@ -412,7 +413,7 @@ export class Atmosphere {
 
   updateShadowFrustum(camera) {
     const forward = this.lightDir.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const ahead = FOCUS_AHEAD * (this.shadowHalf / SHADOW_HALF);
+    const ahead = FOCUS_AHEAD * (this.shadowHalf / 320);
     this.focus.set(camera.position.x + forward.x * ahead, camera.position.y - 2, camera.position.z + forward.z * ahead);
     const d = this.keyDir;
     this.right.set(0, 1, 0).cross(d);

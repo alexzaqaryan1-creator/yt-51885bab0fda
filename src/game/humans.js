@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LITE } from '../lite.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const HUMAN_DIR = 'assets/people/';
@@ -639,13 +640,18 @@ export async function loadHumans(options = {}) {
   }
   const blob = await blobResponse.arrayBuffer();
   const loader = new GLTFLoader();
-  const gltfs = await Promise.all(manifest.avatars.map(async (entry) => {
+  const loadAvatar = async (entry) => {
     const response = await fetcher(`${base}${entry.file}`);
     if (!response.ok) {
       throw new Error(`${entry.file} HTTP ${response.status}`);
     }
     return loader.parseAsync(await response.arrayBuffer(), base);
-  }));
+  };
+  const gltfs = [];
+  const batch = LITE ? 3 : manifest.avatars.length;
+  for (let i = 0; i < manifest.avatars.length; i += batch) {
+    gltfs.push(...await Promise.all(manifest.avatars.slice(i, i + batch).map(loadAvatar)));
+  }
   const genders = {};
   for (const g of GENDERS) {
     genders[g] = buildGender(manifest, g, blob);
