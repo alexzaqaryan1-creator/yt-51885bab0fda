@@ -4570,3 +4570,12 @@ kbd {
     background: rgba(10, 22, 36, 0.97);
   }
 }
+
+.yt-touch .yt-m-start {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: auto;
+  z-index: 30;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+}
