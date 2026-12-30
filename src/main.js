@@ -22,6 +22,7 @@ import { createRng } from './rng.js';
 import { createProgress, loadGameData, formatBytes } from './game/loader.js';
 import { createGame } from './game/game.js';
 import { createLife } from './game/life.js';
+import { isTouchDevice } from './game/touch.js';
 
 const CITY_DRAW_DISTANCE = 4200;
 const CITY_CHUNK_SIZE = 800;
@@ -496,6 +497,29 @@ function gameWorld(app, data, gameData) {
   };
 }
 
+function releaseArray() {
+  this.array = null;
+}
+
+function releaseCityArrays(scene) {
+  scene.traverse((node) => {
+    const parent = node.parent;
+    if (!node.isMesh || node.isInstancedMesh || !parent || !parent.name.startsWith('city|')) {
+      return;
+    }
+    const geometry = node.geometry;
+    if (!geometry.boundingSphere) {
+      geometry.computeBoundingSphere();
+    }
+    [geometry.index, ...Object.values(geometry.attributes)].forEach((attribute) => {
+      const buffer = attribute && attribute.isInterleavedBufferAttribute ? attribute.data : attribute;
+      if (buffer) {
+        buffer.onUpload(releaseArray);
+      }
+    });
+  });
+}
+
 async function main(saved) {
   setStatus('Բեռնվում են քարտեզի և ռելիեֆի տվյալները…\nLoading map and elevation data');
   const progress = createProgress(setProgress);
@@ -507,6 +531,9 @@ async function main(saved) {
   const totals = progress.totals();
   setProgress(totals.loaded, totals.total);
   const world = await buildWorld(renderer, scene, data);
+  if (isTouchDevice()) {
+    releaseCityArrays(scene);
+  }
   setStatus('Գործարկվում է…\nStarting renderer');
   const controls = new Controls(camera, world.terrain, world.route, renderer.domElement);
   controls.surface = world.surface;

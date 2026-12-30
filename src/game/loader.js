@@ -31,6 +31,19 @@ export function createProgress(onUpdate) {
   }
 
   async function fetchTracked(url) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetchOnce(url);
+      } catch (error) {
+        if (attempt >= 3) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+  }
+
+  async function fetchOnce(url) {
     const entry = { loaded: 0, total: 0 };
     entries.set(url, entry);
     const response = await fetch(url);

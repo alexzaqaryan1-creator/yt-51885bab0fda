@@ -17,6 +17,7 @@ import { t, getLang, setLang } from './i18n.js';
 import { createCareer } from './career.js';
 import { resolveVehicleId } from './fleetspec.js';
 import { createWires } from '../wires.js';
+import { createTouch, isTouchDevice } from './touch.js';
 
 const CONTROL_FIELDS = ['throttle', 'brake', 'steer', 'handbrake', 'gearRequest', 'doorToggle', 'horn', 'indicator', 'hazard'];
 const TAKEOVER_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -53,7 +54,7 @@ export function createGame(app, options = {}) {
   const settings = {
     hour: 13,
     traffic: 'normal',
-    quality: 'medium'
+    quality: isTouchDevice() ? 'low' : 'medium'
   };
   if (saved.settings && typeof saved.settings === 'object') {
     if (Number.isFinite(saved.settings.hour) && saved.settings.hour >= 0 && saved.settings.hour < 24) settings.hour = saved.settings.hour;
@@ -548,6 +549,9 @@ export function createGame(app, options = {}) {
     }
   }
 
+  if (isTouchDevice()) {
+    createTouch(uiRoot, () => mode === 'drive' && !paused && !summaryOpen);
+  }
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('pointerdown', onFirstGesture);
   window.addEventListener('keydown', onFirstGesture);
